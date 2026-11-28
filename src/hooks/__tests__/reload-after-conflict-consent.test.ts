@@ -5,7 +5,7 @@
 // passed to `triggerAutoReload` — a mock recording `{ force: true }` would still be green
 // even if the bypass silently stopped doing anything. Instead it reproduces the exact shape
 // of the bug this guards against (a dirty tab whose source buffer diverged from the last
-// known-disk content — the modal only ever shows for a dirty tab) and asserts that after
+// known-disk content — the modal only shows for a tab with unsaved edits) and asserts that after
 // calling the function, the buffer really holds the disk text. If the bypass regresses, the
 // buffer keeps the discarded local edit and this goes red.
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,8 +61,9 @@ beforeEach(() => {
       },
     },
     sourceModeTabs: [TAB],
-    // The conflict modal only ever shows for a dirty tab — that's precisely the
-    // case where the divergence gate would otherwise skip this buffer.
+    // The conflict modal only shows for a tab with unsaved edits (`isTabUnsaved`; this fixture
+    // uses dirty) — that's precisely the case where the divergence gate would otherwise skip
+    // this buffer.
     tabs: [tab(TAB, PATH, true)],
   });
 });

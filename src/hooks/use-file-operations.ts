@@ -60,9 +60,10 @@ export interface AutoReloadOptions {
    * ‼️ 이것은 "사용자가 로컬 편집을 버리기로 동의했다"는 사실을 실어 나르는 값이다. 관문은
    * 그 사실을 알 수 없다 — 저장되지 않은 편집과 방금 버리기로 한 편집은 버퍼만 봐서는
    * 똑같이 생겼다. dirty 같은 것으로 안에서 유추하려 들면 정확히 그 추론이 이 결함을
-   * 만든다(충돌 모달은 **dirty 탭에서만** 뜨므로 dirty를 동의로 읽으면 관문 자체가 죽는다).
+   * 만든다(충돌 모달은 **저장 안 된 편집이 있는 탭**(`isTabUnsaved`)에서만 뜨므로 그것을 동의로 읽으면
+   * 관문 자체가 죽는다).
    *
-   * 유일한 호출자는 충돌 모달의 "Reload External Changes"(App.tsx)다. 워처와 탭 전환의
+   * 유일한 호출자는 충돌 모달의 "Reload External Changes"(AppDialogs.tsx)다. 워처와 탭 전환의
    * 자동 리로드는 동의를 받은 적이 없으므로 절대 넘기지 않는다.
    */
   force?: boolean;
@@ -78,9 +79,9 @@ interface UseFileOperationsParams {
 /**
  * §312 충돌 모달의 "Reload External Changes"가 부르는, 앱 안에서 **유일한** `force` 호출자.
  *
- * ‼️ `force`가 없으면 이 버튼은 소스 표면에서 아무 일도 하지 않는다. 모달은 **dirty
- * 탭에서만** 뜨고 dirty 탭의 버퍼는 거의 정의상 갈라져 있어, 자동 리로드의 갈라짐 관문이
- * 사용자가 방금 덮어써 달라고 말한 그 탭을 건너뛴다. 여기가 앱 안에서 "로컬 편집을
+ * ‼️ `force`가 없으면 이 버튼은 소스 표면에서 아무 일도 하지 않는다. 모달은 **저장 안 된 편집이
+ * 있는 탭**(`isTabUnsaved`)에서만 뜨고 그 탭의 버퍼는 대개 `openFiles` 와 갈라져 있어, 자동
+ * 리로드의 갈라짐 관문이 사용자가 방금 덮어써 달라고 말한 그 탭을 건너뛴다. 여기가 앱 안에서 "로컬 편집을
  * 버려도 좋다"는 동의가 실제로 존재하는 유일한 지점이다 — 그래서 force를 넘기는 곳도
  * 여기 하나뿐이다. 워처와 탭 전환의 자동 리로드는 동의를 받은 적이 없으므로 이 함수를
  * 거치지 않는다.
@@ -95,7 +96,8 @@ export function reloadAfterConflictConsent(
 }
 
 /**
- * §Phase5: Show the conflict modal for a file that changed externally while dirty.
+ * §Phase5: Show the conflict modal for a file that changed externally while its tab had unsaved
+ * edits (`isTabUnsaved`).
  * The modal is driven by UIStore — ConflictModalWrapper in AppDialogs.tsx renders it.
  * §3.6 `base` is the merge base (`mergeBaseOf`), `null` with none recorded.
  */
@@ -118,8 +120,8 @@ export function pendingReloadPaths(): number {
 
 /**
  * Auto-reload a file from disk when an external change is detected and the tab
- * is not dirty. Updates openFiles, syncs mtime, and triggers editor refresh via
- * contentRefreshKey.
+ * has no unsaved edits (`isTabUnsaved`) — or, with `force`, once the user agreed to drop them.
+ * Updates openFiles, syncs mtime, and triggers editor refresh via contentRefreshKey.
  */
 export async function triggerAutoReload(
   filePath: string,
@@ -657,12 +659,15 @@ export function useFileOperations({
  * 조건이 `handleSave`의 읽기 조건과 **같아야** 한다 — 저장이 버퍼를 읽는 탭에서만
  * 버퍼를 갱신한다. 두 조건이 갈라지면 한쪽이 반드시 낡는다.
  *
- * ‼️ 그러나 **갈라진 버퍼는 건드리지 않는다.** 버퍼가 `cachedContent`(리로드 직전에 알고
- * 있던 그 파일의 내용)와 다르면 그것은 아직 저장되지 않은 편집이다. 마크다운 소스 모드의
- * 타이핑은 탭을 dirty로 만들지 않으므로(tab-surface-renderers.tsx:108) 워처의 "clean일
- * 때만 리로드" 관문이 그 텍스트를 지켜 주지 못하고, 여기서 덮으면 사용자가 방금 친 글자가
- * 버퍼와 화면에서 함께 사라진다 — 충돌 모달조차 뜨지 않는다. 갈라진 버퍼는 그대로 두는
- * 것이 맞고, 그 상황을 사용자에게 알리는 일은 `showConflictModal` 경로의 몫이다.
+ * ‼️ 그러나 **갈라진 버퍼는 건드리지 않는다.** 버퍼가 `cachedContent`(리로드 직전의
+ * `openFiles`)와 다르면 그것은 아직 저장되지 않은 편집이다. 이것은 마지막 방어선이다 — 저장
+ * 안 된 편집이 있는 탭은 force 없이 `triggerAutoReload` 를 부르는 두 입구(워처의 `file:changed`,
+ * keep-alive 탭 복귀)가 `isTabUnsaved` 로 먼저 충돌 모달로 보낸다(§82, #789 D). 마크다운 소스
+ * 모드의 편집은 `isDirty` 가 아니라 `sourceEditedTabs` 에 적히므로(tab-surface-renderers.tsx 의
+ * `onChange`) 두 입구가 그것까지 봐야 한다. 이 관문만으로는 지켜지지 않는다. keep-alive 가 아닌
+ * 소스 모드 탭은 떠날 때 `saveOutgoingTab` 이 버퍼를 `openFiles` 에 넣어 캐시와 같아 보이고, 버퍼를
+ * 지킨 경우에도 `triggerAutoReload` 의 `updateLastSaveMtime` 이 mtime 가드를 지워 다음 저장이 바깥
+ * 변경을 묻지 않고 덮는다.
  *
  * ‼️ `force`는 그 규칙의 **유일한** 예외다. 충돌 모달에서 "Reload"를 누른 사용자는 로컬
  * 편집을 버리기로 이미 말했으므로, 여기서 지켜 주는 것이 오히려 그 지시를 무시하는 것이
@@ -680,8 +685,13 @@ function syncSourceBuffers(
   cachedContent: string | undefined,
   force: boolean,
 ): number {
-  const { sourceBufferAccess, sourceModeTabs, tabs } =
-    useEditorStore.getState();
+  const {
+    markDirty,
+    markSourceEdited,
+    sourceBufferAccess,
+    sourceModeTabs,
+    tabs,
+  } = useEditorStore.getState();
   if (!sourceBufferAccess) return 0;
 
   // 비마크다운 탭은 항상 코드 표면이다 — 토글 집합에 들어가지 않는다.
@@ -698,6 +708,19 @@ function syncSourceBuffers(
       continue;
     }
     sourceBufferAccess.setSourceBuffer(tab.id, freshContent);
+    // §3.6 동의한 리로드가 버퍼를 디스크 글로 바꾼 탭에는 저장 안 된 글이 없다 — 두 자리(§82)의
+    // 표시를 모두 내린다. 버퍼가 이 탭의 글 전부다: 마크다운 탭은 소스 모드를 끌 때 이 글로 문서를
+    // 다시 짓는다(`use-source-mode.ts` 의 Source → WYSIWYG 갈래). 예외는 신뢰 뷰어가 아직 넘기지 않은
+    // 편집으로, 그 편집은 버퍼에 없고 `markDirty` 가 그때는 표시를 내리지 않는다(§392 D15). 표시를
+    // 남기면 다음 바깥 변경마다 없는 편집을 두고 모달이 다시 묻고, 거기서 "Keep Local Edits" 를
+    // 고르면 앞의 바깥 글이 뒤의 바깥 글을 덮는다(#789 D).
+    //
+    // force 없는 리로드에는 표시를 건드리지 않는다. 그 리로드는 저장 안 된 글이 없다고 판정된 탭에만
+    // 오지만(위 doc 의 두 입구), 판정이 빗나가 글을 덮는 날에는 표시가 남은 유일한 흔적이다.
+    if (force) {
+      markSourceEdited(tab.id, false);
+      markDirty(tab.id, false);
+    }
   }
   return kept;
 }

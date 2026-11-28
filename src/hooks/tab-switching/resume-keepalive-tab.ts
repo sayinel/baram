@@ -5,6 +5,7 @@ import type { Editor } from "@tiptap/core";
 
 import { dispatchSetSearchTerm } from "../../extensions/plugins/find-replace";
 import { activateEditorForDocument } from "../../extensions/plugins/vim/vim-activation";
+import { isTabUnsaved, useEditorStore } from "../../stores/editor/editor";
 import { useFileStore } from "../../stores/file/file";
 import { useUIStore } from "../../stores/ui/ui";
 import { mergeBaseOf } from "../../utils/editor/conflict-merge";
@@ -67,9 +68,11 @@ export function resumeKeepaliveTab(
       mtimeEntry.canReloadMtime > mtimeEntry.lastSaveMtime
     ) {
       // activeTabId === incomingTab.id here (see caller), so the incoming
-      // tab's dirty state can be read directly.
-      const isDirty = incomingTab.isDirty ?? false;
-      if (!isDirty) {
+      // tab's unsaved state can be read directly. §3.6 Both of its places (§82): a keep-alive tab
+      // keeps source mode across switches (§287), and its source edits are only in
+      // `sourceEditedTabs` (#789 D).
+      const { sourceEditedTabs } = useEditorStore.getState();
+      if (!isTabUnsaved(incomingTab, sourceEditedTabs)) {
         triggerAutoReload(
           incomingTab.filePath,
           mtimeEntry.canReloadMtime,

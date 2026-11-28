@@ -10,10 +10,11 @@
 // 탭에서만 버퍼를 갱신한다. 두 조건이 갈라지면 한쪽이 반드시 낡는다.
 //
 // ‼️ 그리고 그 갱신은 **버퍼가 아직 디스크와 같을 때만** 정당하다. 마크다운 소스 모드의
-// 타이핑은 탭을 dirty로 만들지 않으므로(tab-surface-renderers.tsx의 주석) 워처의
-// "clean일 때만 리로드" 관문이 그 텍스트를 지켜 주지 못한다. 갈라진 버퍼를 조용히 덮으면
-// 사용자가 방금 친 글자가 버퍼에서도 화면에서도 사라진다 — 충돌 모달조차 뜨지 않는다.
-// 그래서 "갈라졌는가"는 `useFileStore`가 캐시한 그 파일의 내용과 비교해 판정한다.
+// 타이핑은 탭을 dirty로 만들지 않고 `sourceEditedTabs` 에 적힌다(tab-surface-renderers.tsx의
+// 주석). 그런 탭은 워처와 keep-alive 복귀가 충돌 모달로 보내고(§3.6, #789 D —
+// `source-edited-tab-external-change.test.ts`), 이 파일은 `triggerAutoReload` 자신의 마지막
+// 방어선을 본다. 갈라진 버퍼를 조용히 덮으면 사용자가 방금 친 글자가 버퍼에서도 화면에서도
+// 사라진다. 그래서 "갈라졌는가"는 `useFileStore`가 캐시한 그 파일의 내용과 비교해 판정한다.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const readFile = vi.fn(async (_path: string) => "");
