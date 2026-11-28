@@ -18,7 +18,24 @@ export default defineConfig(async () => ({
   // rolldown codeSplitting groups replace the Vite 8-deprecated
   // rollupOptions.manualChunks function; first matching group wins.
   build: {
+    // §8.4 In the 2026-11-28 build the one chunk over the 500 kB default was
+    // mermaid's diagram parser (662 kB): a single prebuilt module file of
+    // @mermaid-js/parser that bundles langium + chevrotain, so no chunking can
+    // split it. It is not loaded at startup — mermaid sits behind
+    // `import("mermaid")`, and this chunk loads only when a diagram type parsed
+    // with it renders (pie, gitGraph, architecture and others; not flowchart or
+    // sequence). The default is a web download heuristic; Tauri reads these
+    // assets from the app bundle.
+    chunkSizeWarningLimit: 700,
     rolldownOptions: {
+      // INEFFECTIVE_DYNAMIC_IMPORT named five modules on 2026-11-28; each also
+      // has static importers, so none of those `import()` calls ever split a
+      // chunk. Several exist to break static import cycles (notes in
+      // stores/file/file.ts, stores/editor/editor.ts, services/vault-create.ts),
+      // which the warning does not measure. Off, it also stays silent about a
+      // new `import()` meant to split a chunk that fails to — check the chunk
+      // list in the build output when adding one.
+      checks: { ineffectiveDynamicImport: false },
       // §260 multi-page build — sandbox.html is the isolated plugin realm's
       // entry point (src/sandbox/sandbox-entry.ts). "main" must stay listed so
       // index.html still emits at the dist root (Tauri frontendDist needs it).
