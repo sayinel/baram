@@ -212,17 +212,30 @@ export async function triggerAutoReload(
   //
   // ‼️ dirty 탭은 건너뛴다 — 그 캐시는 아직 저장되지 않은 편집을 들고 있고, 표시를 달면
   // 탭 전환이 그것을 버린다. `force`는 사용자가 "로컬 편집을 버려도 좋다"고 말한 경우다.
-  const { activeTabId, markContentStale, tabs } = useEditorStore.getState();
+  //
+  // §3.6 그래서 force 면 이 파일의 문서 탭(소스 모드가 아닌 마크다운 탭)은 디스크 글을 받는다 — 활성
+  // 탭은 아래 refresh 로, 배경 탭은 돌아올 때. 그 탭들의 `isDirty` 를 내린다. 남기면 다음 바깥 변경마다
+  // 없는 편집을 두고 모달이 다시 묻고, 거기서 "Keep Local Edits" 를 고르면 앞의 바깥 글이 뒤의 바깥 글을
+  // 덮는다. 소스 버퍼 탭은 여기서 내리지 않는다 — 위 `syncSourceBuffers` 가 버퍼를 디스크 글로 바꾼
+  // 탭에서만 내리고, 버퍼 접근자가 없어 바꾸지 못한 버퍼에는 저장 안 된 글이 남아 있다.
+  const { activeTabId, markContentStale, markDirty, sourceModeTabs, tabs } =
+    useEditorStore.getState();
+  const documentTabs = isMarkdownFile(filePath);
   for (const t of tabs) {
-    if (t.filePath !== filePath || t.id === activeTabId) continue;
+    if (t.filePath !== filePath) continue;
+    if (options.force && documentTabs && !sourceModeTabs.includes(t.id)) {
+      markDirty(t.id, false);
+    }
+    if (t.id === activeTabId) continue;
     if (t.isDirty && !options.force) continue;
     markContentStale(t.id);
   }
 
-  // Signal the editor to re-read from openFiles
+  // Signal the editor to re-read from openFiles. §3.6 `"reload"`: that text is the file just read,
+  // so the document built from it is the tab's saved state (`contentRefreshMode`).
   useEditorStore
     .getState()
-    .requestContentRefresh(options.appOrigin ? "patch" : "fresh", filePath);
+    .requestContentRefresh(options.appOrigin ? "patch" : "reload", filePath);
 
   // Surface a transient toast so the reload isn't silent (esp. with auto-save on)
   //

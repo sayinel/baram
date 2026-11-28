@@ -292,6 +292,16 @@ describe("§3.6 returning to a keep-alive tab asks about a source-edited tab (#7
     return editor;
   }
 
+  /**
+   * Destroys the editor once the frame `resumeKeepaliveTab` asked for has run. That frame restores the
+   * scroll through `view.dom`, and a destroyed editor has no view: Tiptap throws there, after the test
+   * that destroyed it has passed, and the run fails on the unhandled error.
+   */
+  async function leaveKeepaliveTab(editor: Editor) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    editor.destroy();
+  }
+
   // keep-alive 탭은 떠날 때 버퍼를 `openFiles` 에 넣지 않으므로 버퍼는 리로드에서도 살아남았다. 잃는 것은
   // 바깥 변경이었다 — 리로드가 mtime 가드를 지워, 다음 저장이 묻지 않고 덮었다.
   it("asks about a source-edited keep-alive tab and keeps its save held", async () => {
@@ -308,7 +318,7 @@ describe("§3.6 returning to a keep-alive tab asks about a source-edited tab (#7
     expect(shouldDeferSave(useFileStore.getState().getFileMtime(NOTE))).toBe(
       true,
     );
-    editor.destroy();
+    await leaveKeepaliveTab(editor);
   });
 
   // 긍정 짝 — 고친 것이 없으면 돌아오며 다시 불러온다.
@@ -319,6 +329,6 @@ describe("§3.6 returning to a keep-alive tab asks about a source-edited tab (#7
     expect(reloadRead).toHaveBeenCalledTimes(1);
     expect(buffers.get("big")).toBe(THEIRS);
     expect(useUIStore.getState().conflictModal).toBeNull();
-    editor.destroy();
+    await leaveKeepaliveTab(editor);
   });
 });

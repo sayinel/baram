@@ -206,7 +206,9 @@ export function readSelectionForPlugin(
  *   `view.updateState`), so the write replaced ANOTHER FILE's document and marked it dirty for
  *   autosave. Identity, not a change signal, because a signal can be missed: of the non-test
  *   callers of `replaceEditorStateWithVim` (seven under `src`, 2026-10-05), the two in
- *   `use-editor-effects.ts` do not call `markContentLoaded`. The cost — a user keystroke during
+ *   `use-editor-effects.ts` did not call `markContentLoaded`. Since 2026-11-28 the content refresh
+ *   calls it for a reload from disk (`contentRefreshMode` `"reload"`); its `"fresh"` refresh and the
+ *   reload after a global replace still do not. The cost — a user keystroke during
  *   the parse also refuses — is the right trade for a whole-document replace: the plugin gets an
  *   error it can retry, where the alternative discards an edit the user just made.
  * - `parsedFrom` is read BEFORE the await: a Tiptap editor's `state` getter returns the view's
