@@ -1,11 +1,12 @@
 // §3.6 The conflict modal's merge, for the tab that holds the file — not the active tab.
 //
 // The modal opens for any tab with unsaved edits (`isTabUnsaved`: `isDirty`, or a markdown buffer
-// edited in source mode) whose file changed on disk, active or not (`use-file-watcher.ts`). The merge
-// used to take its local side from the active editor and, on apply, to reload the active tab from
-// its `openFiles` text and mark it clean: with the conflicted file in the
-// background, another tab's document was merged into the file, and the active tab lost its unsaved
-// edits without a word. Here both ends look up the tab that shows the file.
+// edited in source mode) whose file changed on disk, active or not (`use-file-watcher.ts`; a
+// keep-alive tab coming back to a change still unanswered asks again, `resume-keepalive-tab.ts`).
+// The merge used to take its local side from the active editor and, on apply, to reload the active
+// tab from its `openFiles` text and mark it clean: with the conflicted file in the background,
+// another tab's document was merged into the file, and the active tab lost its unsaved edits
+// without a word. Here both ends look up the tab that shows the file.
 import type { MergeResult } from "../../ipc/types";
 import type { Editor } from "@tiptap/core";
 
