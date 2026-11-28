@@ -240,9 +240,10 @@ export function useEditorEffects({
       plugins: editor.state.plugins,
     });
     replaceEditorStateWithVim(editor.view, newState, "fresh-document");
-    // §3.6 A reload's text is the file, so this document is the tab's saved state
-    // (`contentRefreshMode`). Marked as a load, as a tab switch's install is: the next update takes
-    // the baseline the next edit is compared with (`shouldSkipDirty`).
+    // §3.6 With `"reload"` the text is the file (read from disk, or a conflict merge just written to
+    // it), so this document is the tab's saved state (`contentRefreshMode`). Marked as a load, as a
+    // tab switch's install is: the next update takes the baseline the next edit is compared with
+    // (`shouldSkipDirty`).
     if (contentRefreshMode === "reload") markContentLoaded(tab.id);
     // Intentionally only re-run on contentRefreshKey bump; editor and other
     // values are read from store state to avoid re-running on every edit.

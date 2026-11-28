@@ -25,10 +25,13 @@ import { serializeEditorState, serializeLiveDoc } from "./serialize-live-doc";
  * now holds what it holds. Other tabs are not touched.
  *
  * - A source-mode or non-markdown tab takes it into its source buffer.
- * - The active tab re-reads it from `openFiles` (`requestContentRefresh`, for this path only). If its
- *   install has not finished, that marks it stale, and the text is read once it has.
+ * - The active tab re-reads it from `openFiles` (`requestContentRefresh`, for this path only), as the
+ *   file's text (`"reload"`): the document built from it is the tab's saved state, which the next edit
+ *   is compared with. If its install has not finished, that marks it stale, and the text is read once
+ *   it has.
  * - A background tab is marked stale: it parses `openFiles` when it comes back instead of restoring the
- *   cached document, and a stale tab's save and the close guard write that text.
+ *   cached document, and a stale tab's save and the close guard write that text. A keep-alive tab keeps
+ *   its live document, which is patched to that text when it comes back (`rereadMissedReload`).
  *
  * With no tab left showing the file (closed during the merge), only the disk is written. A failed
  * write throws before anything is recorded or changed.
@@ -53,7 +56,7 @@ export async function applyConflictMerge(
     editorStore.sourceBufferAccess?.setSourceBuffer(tab.id, merged);
     editorStore.markSourceEdited(tab.id, false);
   } else if (tab.id === editorStore.activeTabId) {
-    editorStore.requestContentRefresh("fresh", filePath);
+    editorStore.requestContentRefresh("reload", filePath);
   } else {
     editorStore.markContentStale(tab.id);
   }
