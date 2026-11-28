@@ -9,7 +9,7 @@ import type { FileEntry } from "../stores/file/file";
 import { useShallow } from "zustand/shallow";
 
 import { watchDir } from "../ipc/invoke";
-import { useEditorStore } from "../stores/editor/editor";
+import { isTabUnsaved, useEditorStore } from "../stores/editor/editor";
 import { useFileStore } from "../stores/file/file";
 import { mergeBaseOf } from "../utils/editor/conflict-merge";
 import { logger } from "../utils/logger";
@@ -158,14 +158,19 @@ export function useFileWatcher() {
               .getState()
               .updateCanReloadMtime(filePath, externalMtime);
 
-            // Check dirty state
-            const tabs = useEditorStore.getState().tabs;
+            // §3.6 "Unsaved" lives in two places (§82): `isDirty` for the WYSIWYG document,
+            // `sourceEditedTabs` for a markdown buffer edited in source mode. Asking only the first
+            // sent a source-edited tab to the auto-reload. That replaced its buffer with the disk
+            // text once leaving the tab had put the buffer in `openFiles`; where the buffer survived,
+            // the reload cleared the mtime guard and the next save wrote over the external change
+            // (#789 D).
+            const { sourceEditedTabs, tabs } = useEditorStore.getState();
             const tab = tabs.find((t) => t.filePath === filePath);
-            const isDirty = tab?.isDirty ?? false;
+            const unsaved = isTabUnsaved(tab, sourceEditedTabs);
 
-            if (!isDirty) {
+            if (!unsaved) {
               // §313 앱 자신의 쓰기는 외부 변경이 아니다 — 토스트도, 실행 취소를
-              // 버리는 재구축도 하지 않는다. dirty 탭은 아래 그대로다: 앱이 디스크에
+              // 버리는 재구축도 하지 않는다. 저장 안 된 탭은 아래 그대로다: 앱이 디스크에
               // 쓴 것과 사용자가 버퍼에 친 것이 갈라져 있으므로 동의 없이 어느 한쪽을
               // 버릴 수 없고, 그 판단은 충돌 모달이 사용자에게 묻는다.
               triggerAutoReload(filePath, externalMtime, {

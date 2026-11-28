@@ -135,8 +135,9 @@ async function saveTab(
   // Phase 4: mtime race-condition guard — if an external file:changed event has
   // arrived but not yet been resolved, skip this save so we don't overwrite the
   // external change without user consent.  The conflict handler (use-file-watcher)
-  // will either auto-reload (clean) or show the conflict modal (dirty) and will
-  // trigger a re-save once the user resolves the conflict.
+  // will either auto-reload (nothing unsaved) or show the conflict modal (unsaved edits). Of its
+  // answers, Reload and Merge leave nothing to save, and Keep Local Edits saves the active tab
+  // (`onKeepLocal` in AppDialogs.tsx) — a background tab stays unsaved until its next save.
   const mtimeEntry = useFileStore.getState().getFileMtime(filePath);
   if (shouldDeferSave(mtimeEntry)) {
     logger.warn(

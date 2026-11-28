@@ -1,5 +1,6 @@
 // §Phase5: External file change conflict modal
-// Shown when a cached/open tab's file was modified externally while dirty.
+// Shown when a cached/open tab's file was modified externally while the tab had unsaved edits
+// (`isTabUnsaved`).
 // Diff/compare is folded into Merge (the merge view doubles as a diff view).
 import { TriangleAlert } from "lucide-react";
 import { useShallow } from "zustand/shallow";
