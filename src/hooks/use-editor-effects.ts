@@ -19,7 +19,10 @@ import {
   scrollToTarget,
   takeSameTabScroll,
 } from "../utils/editor/pending-scroll";
-import { editorHoldsWholeDocument } from "../utils/editor/programmatic-update";
+import {
+  editorHoldsWholeDocument,
+  markContentLoaded,
+} from "../utils/editor/programmatic-update";
 import { isMarkdownFile } from "../utils/file-type";
 
 interface UseEditorEffectsParams {
@@ -237,6 +240,10 @@ export function useEditorEffects({
       plugins: editor.state.plugins,
     });
     replaceEditorStateWithVim(editor.view, newState, "fresh-document");
+    // §3.6 A reload's text is the file, so this document is the tab's saved state
+    // (`contentRefreshMode`). Marked as a load, as a tab switch's install is: the next update takes
+    // the baseline the next edit is compared with (`shouldSkipDirty`).
+    if (contentRefreshMode === "reload") markContentLoaded(tab.id);
     // Intentionally only re-run on contentRefreshKey bump; editor and other
     // values are read from store state to avoid re-running on every edit.
   }, [contentRefreshKey]); // eslint-disable-line react-hooks/exhaustive-deps

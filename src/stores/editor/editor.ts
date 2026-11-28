@@ -141,8 +141,16 @@ interface EditorState {
    * `"patch"` replaces only the blocks that differ, in one transaction that stays out of
    * the history — right for a change this app made itself, which is already on disk and
    * has no business costing the user their undo stack, cursor, or node views.
+   *
+   * §3.6 `"reload"` builds the document anew as `"fresh"` does, from text that is the file as just
+   * read from disk (`triggerAutoReload`). The new document is then the tab's saved state, and the
+   * next edit is compared with it. Compared with the document from before the reload, an edit that
+   * brought that document back read as no change and was never saved. A `"fresh"` refresh may carry
+   * text not saved yet (a panel's write into the tab's text, which marks the tab dirty), so it keeps
+   * the baseline it had. The conflict merge's apply and the snapshot restore pass `"fresh"` with
+   * text that is on disk, and keep the old baseline too.
    */
-  contentRefreshMode: "fresh" | "patch";
+  contentRefreshMode: "fresh" | "patch" | "reload";
   /**
    * §313 The file the refresh is about, or `null` for "whatever is active".
    *
@@ -236,7 +244,7 @@ interface EditorState {
   reorderTab: (fromIndex: number, toIndex: number) => void;
   /** §72 Signal editor to re-read content from fileStore */
   requestContentRefresh: (
-    mode?: "fresh" | "patch",
+    mode?: "fresh" | "patch" | "reload",
     path?: null | string,
   ) => void;
   setActiveTab: (tabId: string) => void;
