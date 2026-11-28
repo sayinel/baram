@@ -29,8 +29,8 @@ export default defineConfig(async () => ({
     chunkSizeWarningLimit: 700,
     rolldownOptions: {
       // INEFFECTIVE_DYNAMIC_IMPORT named five modules on 2026-11-28; each also
-      // has static importers, so none of those `import()` calls ever split a
-      // chunk. Several exist to break static import cycles (notes in
+      // has static importers, so none of those `import()` calls splits a
+      // chunk. Several exist to keep the static import graph acyclic (notes in
       // stores/file/file.ts, stores/editor/editor.ts, services/vault-create.ts),
       // which the warning does not measure. Off, it also stays silent about a
       // new `import()` meant to split a chunk that fails to — check the chunk
