@@ -140,7 +140,19 @@ export const useSnapshotStore = create<SnapshotState>((set, get) => ({
     try {
       await restoreSnapshot(vaultPath, snapshotId, files);
 
-      // §71 Re-read restored files that are currently open in the editor
+      // §71 Re-read restored files that are currently open in the editor, and make the tabs that show
+      // them as a document show the restored text, clean: the active tab is rebuilt from it now, a
+      // background tab reads it when it comes back. Decided per file, right after `openFiles` takes the
+      // text, as the conflict merge's apply does (`applyConflictMerge`): a tab left during a later read,
+      // unless it is a keep-alive tab, puts its own text in `openFiles` (`save-outgoing-tab.ts`). A tab
+      // in source mode keeps the text of its source buffer — unlike the merge's apply, the restore does
+      // not replace a source buffer.
+      //
+      // Nothing else does this for the restore. The watcher may report the restore's write, but on
+      // macOS the restored file keeps the mtime of the snapshot's copy (`std::fs::copy`, measured
+      // 2026-11-29), older than a save made after the snapshot, and the watcher drops a change no newer
+      // than the last save or reload recorded for the file (`lastSaveMtime`) as the echo of that write
+      // (`use-file-watcher.ts`).
       const restoredPaths =
         files ??
         get()
@@ -148,36 +160,40 @@ export const useSnapshotStore = create<SnapshotState>((set, get) => ({
           ?.files.map((f) => f.path) ??
         [];
       const { openFiles } = useFileStore.getState();
-      const { tabs, markDirty } = useEditorStore.getState();
 
-      let reloadedCount = 0;
       for (const relPath of restoredPaths) {
         const fullPath = vaultPath + "/" + relPath;
-        if (openFiles.has(fullPath)) {
-          try {
-            const content = await readFile(fullPath);
-            // §3.5 A tab closed during the read has released this file (#798); putting it back
-            // would leave an entry no close releases.
-            if (
-              useEditorStore
-                .getState()
-                .tabs.some((t) => t.filePath === fullPath)
-            ) {
-              useFileStore.getState().setFileContent(fullPath, content);
-            }
+        if (!openFiles.has(fullPath)) continue;
+        try {
+          const content = await readFile(fullPath);
+          const editorStore = useEditorStore.getState();
+          const shown = editorStore.tabs.filter((t) => t.filePath === fullPath);
+          // §3.5 A tab closed during the read has released this file (#798); putting it back
+          // would leave an entry no close releases.
+          if (shown.length === 0) continue;
+          useFileStore.getState().setFileContent(fullPath, content);
+          for (const tab of shown) {
             // Clear dirty flag so auto-save doesn't overwrite the restored file
-            const tab = tabs.find((t) => t.filePath === fullPath);
-            if (tab) markDirty(tab.id, false);
-            reloadedCount++;
-          } catch {
-            // file may have been deleted in snapshot; ignore
+            editorStore.markDirty(tab.id, false);
+            if (tab.id === editorStore.activeTabId) {
+              // The refresh rebuilds the active tab only, from its file's `openFiles` text, so it
+              // names this file (`contentRefreshPath`). It named none, and was asked whenever an open
+              // file was re-read: restoring another file rebuilt the active tab from its own text,
+              // which lacks what was typed since the tab was last saved or left — the typing went off
+              // the screen, the tab stayed dirty, and the save it had armed wrote the file without it.
+              // `"reload"`: the text is the file as just read, so the rebuilt document is the tab's
+              // saved state (`contentRefreshMode`). Left on the baseline from before the restore, an
+              // edit that brought that document back read as no change and was never saved.
+              editorStore.requestContentRefresh("reload", fullPath);
+            } else {
+              // A background tab not marked stale comes back to the document it held when it was left —
+              // the one from before the restore, which its next save wrote over the restored file.
+              editorStore.markContentStale(tab.id);
+            }
           }
+        } catch {
+          // file may have been deleted in snapshot; ignore
         }
-      }
-
-      // Signal editor to re-render with updated content
-      if (reloadedCount > 0) {
-        useEditorStore.getState().requestContentRefresh();
       }
 
       // Reload snapshots after restore (a new auto-snapshot was created)
