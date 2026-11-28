@@ -135,8 +135,10 @@
   // The preview's vertical scroll lives in THIS document -- the host's wrapper is
   // `overflow: auto hidden` -- and the host cannot read or write it, because this is an
   // opaque origin. So when the host keeps the surface mounted across tab switches and
-  // hides it, the reader's place is lost anyway: hiding destroys this document's layout
-  // box. The position has to travel over the bridge or not at all.
+  // hides it, the reader's place was lost in the app anyway. (A WKWebView harness with
+  // the app's wrapper, sandbox and scheme kept it across `display:none`, so "hiding
+  // destroys this document's layout box" is unconfirmed as the mechanism.) The position
+  // has to travel over the bridge or not at all.
   //
   // Reports are coalesced to one per frame: a scroll fires this handler far more often
   // than the host needs, and every extra message is a structured clone across a process
@@ -173,12 +175,29 @@
   // six jumps fired `load` on the element six times, and this listener once, at the
   // document's own load.
   //
-  // It fires for ANY new document in this frame, including one the page navigated to
-  // on its own (a `baramhtml:` link to a sibling file, `location.reload()`), and the
-  // host then hands that document the tab's last position -- the same as when the host
-  // restored on the element's `load`.
+  // It fires for ANY new document in this frame, including one the page navigated to on
+  // its own (a `baramhtml:` link to a sibling file, `location.reload()`), so it says
+  // which document this is: `url`, the URL it was loaded from. The host hands the tab's
+  // last position only to the first document of the file it put here itself (see
+  // `documentMatch` in html-preview-url.ts). A document of another file gets nothing --
+  // that position belongs to the previous one -- and the host takes this document's own
+  // position from `y` instead. `y` has to travel HERE: a document whose load waits on a
+  // slow image scrolls to its `#fragment` and reports that before `load`. Measured in the
+  // same kind of WKWebView harness, with one image held back 600 ms: the report for
+  // `b.html#s4` arrived about 600 ms ahead of this message, and a host that reset the
+  // position on this message threw that report away.
+  //
+  // `url` is read now, while this bridge runs, not at `load`: by `load` the page's own
+  // scripts may have rewritten it with history.replaceState. The host tells files apart
+  // by the URL without query and fragment. In the WKWebView harness above a `baramhtml:`
+  // page could not change its path (SecurityError) but could change its query, which the
+  // host still reads as the same file; the HTML spec lets an http(s) page change its path
+  // too, and the Windows origin is http. html_preview.rs places this bridge ahead of the
+  // page's scripts in the usual document (`injection_offset`), but a script that comes
+  // before the first `<html>`, `<head>` or `<body>` tag runs first.
+  var loadedFrom = String(window.location.href);
   window.addEventListener("load", function () {
-    post({ type: "loaded" });
+    post({ type: "loaded", url: loadedFrom, y: window.scrollY });
   });
 
   // The ONLY instruction accepted from the host. The sender is checked by window

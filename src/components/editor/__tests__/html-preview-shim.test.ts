@@ -41,6 +41,8 @@ interface Harness {
   scrollCall: () => null | Record<string, unknown>;
   /** The (x, y) the shim last asked the document to scroll to, or null. */
   scrolledTo: () => [number, number] | null;
+  /** What the page does to its own URL after the shim ran (`history.replaceState`). */
+  setHref: (href: string) => void;
   setScrollY: (y: number) => void;
 }
 
@@ -92,6 +94,7 @@ function mount(bodyHtml = ""): Harness {
       scrollCall = arg;
       scrolledTo = [Number(arg.left ?? 0), Number(arg.top ?? 0)];
     },
+    location: { href: DOC_URL },
     scrollY: 0,
   };
 
@@ -133,6 +136,9 @@ function mount(bodyHtml = ""): Harness {
     posted,
     scrollCall: () => scrollCall,
     scrolledTo: () => scrolledTo,
+    setHref: (href: string) => {
+      fakeWindow.location.href = href;
+    },
     setScrollY: (y: number) => {
       fakeWindow.scrollY = y;
     },
@@ -215,19 +221,47 @@ describe("scroll position bridge", () => {
     expect(scrolledTo()).toBeNull();
   });
 
-  // A new document is one of the two moments the host hands the position back (the
-  // other is the frame being shown again), and this is how the host learns that one
-  // has finished loading. The frame element's own `load` cannot tell a new document from
+  // A new document of the tab's own file is one of the two moments the host hands the
+  // position back (the other is the frame being shown again), and this is how the host
+  // learns that one has finished loading. The frame element's own `load` cannot tell a new document from
   // a jump inside it -- WKWebView fires it again on every same-document `#fragment`
   // navigation -- and taking it as a new document snapped every jump after the first
   // back to where the first one landed.
   it("announces that this document has loaded, once it has", () => {
     const { fire, posted } = mount("<p>hello</p>");
-    // Not at evaluation time: the shim runs at the top of <head>, where a restore would
-    // be clamped against a document with no body yet.
+    // Not at evaluation time: in the usual document the shim runs before the body is
+    // parsed (html_preview.rs, `injection_offset`), where a restore would be clamped
+    // against a document with no body yet.
     expect(posted).toEqual([]);
     fire("load", {});
-    expect(posted).toEqual([{ __baram: TAG, type: "loaded" }]);
+    expect(posted).toEqual([
+      { __baram: TAG, type: "loaded", url: DOC_URL, y: 0 },
+    ]);
+  });
+
+  // The host restores only a document of the file it put in the frame; for one of another
+  // file, which the page opened on its own, it takes the position from this announcement
+  // instead. A document whose
+  // load waits on a slow image has usually already jumped to its `#fragment` by now.
+  it("states where the document stands when it announces itself", () => {
+    const { fire, posted, setScrollY } = mount("<p>hello</p>");
+    setScrollY(4281);
+    fire("load", {});
+    expect(posted).toEqual([
+      { __baram: TAG, type: "loaded", url: DOC_URL, y: 4281 },
+    ]);
+  });
+
+  // The host tells its own file from one the page navigated to by this URL, so it is the
+  // URL the document was loaded FROM -- read when the shim runs, not whatever the page's
+  // scripts have rewritten it to by `load`.
+  it("states the URL the document was loaded from, not one the page rewrote it to", () => {
+    const { fire, posted, setHref } = mount("<p>hello</p>");
+    setHref("baramhtml://localhost/Users/me/docs/rewritten.html");
+    fire("load", {});
+    expect(posted).toEqual([
+      { __baram: TAG, type: "loaded", url: DOC_URL, y: 0 },
+    ]);
   });
 
   it("refuses an untagged or non-numeric restore", () => {

@@ -108,31 +108,38 @@ export function TabSurface({
     };
   }, [active, entry.kind, sourceEditorRef]);
 
-  // §291 스크롤 요소는 표면마다 다르다. PDF·그래프·HTML·플러그인 탭은 래퍼 자신이지만,
-  // 코드 표면은 CodeMirror의 `.cm-scroller`(view.scrollDOM)가 스크롤한다 — 래퍼에 리스너를
-  // 달면 scroll 이벤트가 오지 않는다.
+  // §291 스크롤 요소는 표면마다 다르다(아래 `VERTICAL_SCROLLER` 표). 세로 스크롤이 호스트 DOM에
+  // 없는 표면(`frame`)에는 이 훅을 켜지 않는다 — 대상이 없다는 뜻으로 null을 돌려주면 훅은 "아직
+  // 마운트 전"으로 읽어, 슬롯의 값을 놓지 못한 대기로 들고 있는다.
   useTabScrollMemory(
     scrollKeyFor(entry),
-    active,
+    active && VERTICAL_SCROLLER[entry.kind] !== "frame",
     () => {
-      if (entry.kind === "code") {
-        const el = codeEditorRef.current?.getScrollElement();
-        if (!el) return null;
-        return {
-          element: el,
-          getScrollTop: () => codeEditorRef.current?.getScrollTop() ?? 0,
-          setScrollTop: (n: number) => codeEditorRef.current?.setScrollTop(n),
-        };
+      switch (VERTICAL_SCROLLER[entry.kind]) {
+        case "editor": {
+          const el = codeEditorRef.current?.getScrollElement();
+          if (!el) return null;
+          return {
+            element: el,
+            getScrollTop: () => codeEditorRef.current?.getScrollTop() ?? 0,
+            setScrollTop: (n: number) => codeEditorRef.current?.setScrollTop(n),
+          };
+        }
+        case "frame":
+          return null; // 위에서 훅을 끄므로 불리지 않는다
+
+        case "wrapper": {
+          const el = wrapperRef.current;
+          if (!el) return null;
+          return {
+            element: el,
+            getScrollTop: () => el.scrollTop,
+            setScrollTop: (n: number) => {
+              el.scrollTop = n;
+            },
+          };
+        }
       }
-      const el = wrapperRef.current;
-      if (!el) return null;
-      return {
-        element: el,
-        getScrollTop: () => el.scrollTop,
-        setScrollTop: (n: number) => {
-          el.scrollTop = n;
-        },
-      };
     },
     scrollOffsets,
   );
@@ -227,7 +234,35 @@ const IS_ALTERNATE_VIEW = {
   plugin: false,
 } satisfies Record<RetainedKind, boolean>;
 
-/** §291 오프셋 맵의 키. 대체 보기만 kind로 갈라진 자기 슬롯을 쓴다(위 표 참조). */
+/**
+ * §291 이 kind의 **세로** 스크롤이 어디에 있는가 — `useTabScrollMemory`가 기록·복원할 요소.
+ *
+ *   wrapper  래퍼 자신(`.editor-area-scroll`)
+ *   editor   CodeMirror의 `.cm-scroller`(view.scrollDOM). 래퍼에 리스너를 달면 scroll 이벤트가
+ *            오지 않는다
+ *   frame    호스트 DOM에 없다. HTML 프리뷰의 세로 스크롤은 opaque-origin 프레임 문서 안에
+ *            있고, HtmlPreview가 bridge로 받아 같은 슬롯(맨 `tabId`)에 적고 되돌린다
+ *
+ * ‼️ html을 `wrapper`로 두지 말 것. 그 래퍼는 `overflow: auto hidden`(html-preview.css)이라
+ * 줌이 1보다 클 때 **가로로만** 스크롤하고, 프레임 높이가 배율을 상쇄해 세로로 넘칠 것이 없다
+ * (줌 1.5 실측: scrollHeight = clientHeight, scrollTop 0). 그런데도 래퍼를 기록하던
+ * 때, 확대한 프레임을 옆으로 한 번 밀면 그 0이 bridge가 적은 세로 위치를 덮었다. 그 뒤 프레임에
+ * 위치를 돌려주는 경로(저장 리로드 · 축출 뒤 다시 열기 · 다시 보이게 될 때)가 모두 그 0을 읽어
+ * 복원을 건너뛰었고, 저장 리로드에서는 문서가 맨 위에 떴다. 활성화 때는 거꾸로 프레임의 세로
+ * 위치를 래퍼 scrollTop에 쓰려다 0으로 잘렸다 — 대기가 풀리지 않아, 활성 구간 동안 자식 크기가
+ * 바뀔 때마다 ResizeObserver가 같은 값을 다시 썼다. 덮어쓰기 · 저장 리로드 · 잘림의 실측 조건은
+ * `tab-surface-html-scroll-slot.test.tsx` 머리 주석.
+ *
+ * `IS_ALTERNATE_VIEW`와 같은 이유로 타입으로 둔다 — kind가 늘면 tsc가 답을 요구한다.
+ */
+const VERTICAL_SCROLLER = {
+  code: "editor",
+  html: "frame",
+  pdf: "wrapper",
+  plugin: "wrapper",
+} satisfies Record<RetainedKind, "editor" | "frame" | "wrapper">;
+
+/** §291 오프셋 맵의 키. 대체 보기만 kind로 갈라진 자기 슬롯을 쓴다(`IS_ALTERNATE_VIEW` 참조). */
 function scrollKeyFor(entry: RetainedEntry): string {
   return IS_ALTERNATE_VIEW[entry.kind]
     ? `${entry.kind}:${entry.tabId}`

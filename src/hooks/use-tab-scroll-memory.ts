@@ -16,9 +16,13 @@
 // 브라우저가 scrollTop을 보존하는 경우에도 같은 값을 다시 쓰는 no-op이 된다 — 이 설계는
 // 브라우저 거동을 확정하지 않고도 옳다.
 //
-// 적용 범위는 유지 표면(PDF·코드·HTML·플러그인 탭)뿐이다. 마크다운은 "같은 컨테이너에 다른
-// 문서를 설치"하는 경우라 높이가 실제로 바뀌고, `use-tab-switching.ts`가 그 순서를 이미
-// 다룬다. 두 기구가 같은 책임을 나눠 가지면 버그 밭이 되므로 여기서는 다루지 않는다.
+// 부르는 곳은 둘이다(테스트 밖 `src/` 기준). TabSurface는 유지 표면 중 PDF · 코드 · 플러그인 탭에
+// 이 훅을 켠다 — HTML 탭은 세로 스크롤이 opaque-origin 프레임 문서 안에 있어 다룰 요소가 없고,
+// HtmlPreview가 bridge로 주고받는다(TabSurface.tsx의 `VERTICAL_SCROLLER`). MarkdownSurface는
+// 기록과 비활성→활성 엣지의 복원에 쓴다. 마크다운은 "같은 컨테이너에 다른 문서를 설치"하는
+// 경우라 높이가 실제로 바뀌므로, **탭이 바뀌는** 전환의 복원은 `use-tab-switching.ts`가 한다
+// (아래 복원 (1) 주석). 두 기구가 같은 책임을 나눠 가지면 버그 밭이 되므로 그 몫은 여기서
+// 다루지 않는다.
 import type { MutableRefObject } from "react";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
