@@ -10,7 +10,11 @@ vi.mock("@tauri-apps/api/core", () => ({
     `${protocol}://localhost/${encodeURIComponent(path)}`,
 }));
 
-import { externalUrlToOpen, htmlPreviewUrl } from "../html-preview-url";
+import {
+  documentMatch,
+  externalUrlToOpen,
+  htmlPreviewUrl,
+} from "../html-preview-url";
 
 describe("htmlPreviewUrl", () => {
   /** The bug this scheme exists to fix: a document served from one opaque URL
@@ -81,5 +85,60 @@ describe("externalUrlToOpen", () => {
     expect(externalUrlToOpen(undefined)).toBeNull();
     expect(externalUrlToOpen(null)).toBeNull();
     expect(externalUrlToOpen({ href: "https://example.com" })).toBeNull();
+  });
+});
+
+// §291 The tab's place belongs to the tab's FILE. The host restores it only into the
+// first document of the file it put in the frame, and tells documents apart by the URL
+// each one reports. That report is page-controlled.
+describe("documentMatch", () => {
+  const src = htmlPreviewUrl("/Users/me/docs/index.html", 3);
+
+  it("is the same URL for the host's document and the page reloading it", () => {
+    expect(documentMatch(src, src)).toBe("url");
+  });
+
+  it("ignores the fragment, which a page changes without leaving the document", () => {
+    expect(documentMatch(`${src}#section-2`, src)).toBe("url");
+  });
+
+  it("is the same file at another query: an earlier save, a rewrite, a link to itself", () => {
+    // `?v=2` from an earlier save; no query at all for a link inside the page, or for a
+    // page that ran history.replaceState on its query (WebKit allowed that on baramhtml:).
+    expect(
+      documentMatch(htmlPreviewUrl("/Users/me/docs/index.html", 2), src),
+    ).toBe("file");
+    expect(
+      documentMatch(htmlPreviewUrl("/Users/me/docs/index.html"), src),
+    ).toBe("file");
+    expect(documentMatch(`${src.replace("?v=3", "?page=2")}#top`, src)).toBe(
+      "file",
+    );
+  });
+
+  it("is no match for another file, even beside it or one directory over", () => {
+    // The pair of the three above -- the comparison does tell files apart.
+    expect(
+      documentMatch(htmlPreviewUrl("/Users/me/docs/other.html", 3), src),
+    ).toBe("none");
+    expect(documentMatch(htmlPreviewUrl("/Users/me/index.html", 3), src)).toBe(
+      "none",
+    );
+  });
+
+  it("compares parsed URLs, so one spelling of the same URL is the same URL", () => {
+    // The parser lowercases the scheme and percent-encodes the space.
+    expect(
+      documentMatch(
+        "BARAMHTML://localhost/Users/me/my docs/a.html?v=3",
+        htmlPreviewUrl("/Users/me/my docs/a.html", 3),
+      ),
+    ).toBe("url");
+  });
+
+  it("is no match for a report that is not a parseable URL string", () => {
+    for (const reported of [undefined, null, 3, {}, "", "not a url"]) {
+      expect(documentMatch(reported, src)).toBe("none");
+    }
   });
 });

@@ -41,6 +41,41 @@ export function externalUrlToOpen(value: unknown): null | string {
 }
 
 /**
+ * §291 How `reported` — the URL a preview document says it was loaded from — relates to
+ * `src`, the URL the host put in the frame. Both are parsed first.
+ *
+ *   "url"   the same URL with the fragment aside — a `#fragment` jump stays in the same
+ *           document
+ *   "file"  the same file at another query. The query is the host's cache-buster (`?v=`
+ *           from `htmlPreviewUrl`), so an earlier save's document lands here, as does a
+ *           link inside the page to its own file and a page that rewrote its query with
+ *           history.replaceState (WebKit allowed that on `baramhtml:`; it refused a new
+ *           path)
+ *   "none"  another file, or not a parseable URL string — `reported` comes from the
+ *           previewed page
+ */
+export function documentMatch(
+  reported: unknown,
+  src: string,
+): "file" | "none" | "url" {
+  if (typeof reported !== "string") return "none";
+  let actual: URL;
+  let expected: URL;
+  try {
+    actual = new URL(reported);
+    expected = new URL(src);
+  } catch {
+    return "none";
+  }
+  actual.hash = "";
+  expected.hash = "";
+  if (actual.href === expected.href) return "url";
+  actual.search = "";
+  expected.search = "";
+  return actual.href === expected.href ? "file" : "none";
+}
+
+/**
  * Absolute preview URL for a file.
  *
  * @param refreshKey Bumped on every save — a cache-buster the protocol handler ignores,
