@@ -1,7 +1,7 @@
 // §392 spec 0071 §6.4 · §8 · §10 (외부 리로드) — an outside change to the file an editing mount
-// shows. A clean tab reloads and the viewer is sent the new text; a pending change keeps the
-// buffer (`syncSourceBuffers` compares after a take) and the tab is dirty, so the watcher sends
-// the change to the conflict dialog instead.
+// shows. A clean tab reloads and the viewer is sent the new text; a pending change marks the tab
+// dirty, so the watcher sends the change to the conflict dialog instead, and so does a reload
+// that finds the tab dirty when its read ends.
 import { act, render, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -80,20 +80,21 @@ describe("an outside change (§6.4 · §8)", () => {
     expect(lastEdit(double).text).toBe("T2");
   });
 
-  it("with a pending change, keeps the buffer, sends nothing, and says the edits were kept", async () => {
+  // A reload that finds the tab dirty once its read ends asks instead (`triggerAutoReload`'s re-check):
+  // the change may have come during the read, after the watcher judged the tab clean. The outside change
+  // is recorded first, as the watcher records it before it reloads.
+  it("with a pending change, a reload sends nothing and asks, and the change stays", async () => {
     const double = shownSketch();
     act(() => draw(double, "T1"));
+    useFileStore.getState().updateCanReloadMtime(PATH, 5000);
     await act(async () => {
       await triggerAutoReload(PATH, 5000);
     });
     expect(count(events, "onUpdate")).toBe(0);
-    expect(count(events, "getText")).toBe(1);
+    expect(useUIStore.getState().conflictModal?.filePath).toBe(PATH);
     expect(
       useEditorStore.getState().sourceBufferAccess?.getSourceBuffer(TAB),
     ).toBe("T1");
-    expect(useUIStore.getState().toast?.message).toContain(
-      "your unsaved edits were kept",
-    );
   });
 
   it("with a pending change the tab is dirty, so the watcher opens the conflict dialog instead of reloading", async () => {
