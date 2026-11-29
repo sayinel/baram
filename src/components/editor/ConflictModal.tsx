@@ -2,9 +2,15 @@
 // Shown when a cached/open tab's file was modified externally while the tab had unsaved edits
 // (`isTabUnsaved`).
 // Diff/compare is folded into Merge (the merge view doubles as a diff view).
-import { TriangleAlert } from "lucide-react";
-import { useShallow } from "zustand/shallow";
+import type { MouseEvent } from "react";
+import { useEffect, useRef } from "react";
 
+import { TriangleAlert } from "lucide-react";
+
+import {
+  conflictAnswered,
+  mergeConflictOnScreen,
+} from "../../hooks/conflict-turns";
 import { useUIStore } from "../../stores/ui/ui";
 import { basename } from "../../utils/path-utils";
 
@@ -15,6 +21,12 @@ interface ConflictModalProps {
   onReload: () => void;
 }
 
+/**
+ * §3.6 Answering one conflict puts the next waiting one's dialog in its place at once (#789 B), under
+ * the same pointer and keys. So no button is focused when a dialog opens — the dialog itself is, and
+ * Enter pressed again (or held) after answering one file answers nothing for the next. Reload and Keep
+ * Local each give up one side's text. Mounted once per conflict (`key` in the wrapper).
+ */
 export function ConflictModal({
   filePath,
   onReload,
@@ -22,6 +34,11 @@ export function ConflictModal({
   onMerge,
 }: ConflictModalProps) {
   const fileName = basename(filePath);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    dialogRef.current?.focus();
+  }, []);
 
   return (
     <div className="conflict-modal-overlay">
@@ -29,7 +46,9 @@ export function ConflictModal({
         aria-labelledby="conflict-modal-title"
         aria-modal="true"
         className="conflict-modal"
+        ref={dialogRef}
         role="dialog"
+        tabIndex={-1}
       >
         <div aria-hidden="true" className="conflict-modal-icon">
           <TriangleAlert className="icon-inline" size="1em" />
@@ -44,21 +63,20 @@ export function ConflictModal({
         </p>
         <div className="conflict-modal-actions">
           <button
-            autoFocus
             className="conflict-modal-btn conflict-modal-btn-reload"
-            onClick={onReload}
+            onClick={firstClickOnly(onReload)}
           >
             Reload External Changes
           </button>
           <button
             className="conflict-modal-btn conflict-modal-btn-keep"
-            onClick={onKeepLocal}
+            onClick={firstClickOnly(onKeepLocal)}
           >
             Keep Local Edits
           </button>
           <button
             className="conflict-modal-btn conflict-modal-btn-merge"
-            onClick={onMerge}
+            onClick={firstClickOnly(onMerge)}
           >
             Merge
           </button>
@@ -69,8 +87,22 @@ export function ConflictModal({
 }
 
 /**
+ * §3.6 A click that is not the first of its click sequence (`detail > 1`) does not answer: the second
+ * click of a double-click that answered one conflict lands on the next one's dialog, which took that
+ * dialog's place under the pointer. Keyboard activation clicks with `detail` 0.
+ */
+function firstClickOnly(answer: () => void) {
+  return (event: MouseEvent<HTMLButtonElement>) => {
+    if (event.detail > 1) return;
+    answer();
+  };
+}
+
+/**
  * §Phase5: Connected wrapper — reads from UIStore and supplies callbacks.
  * Mounted once in AppDialogs.tsx; shows/hides based on conflictModal store state.
+ * §3.6 Reload and Keep Local answer the conflict, and the next waiting one is asked; Merge leaves it
+ * being answered in the merge view (`hooks/conflict-turns.ts`).
  */
 export function ConflictModalWrapper({
   onReload,
@@ -85,12 +117,7 @@ export function ConflictModalWrapper({
   ) => void;
   onReload: (filePath: string, externalMtime: number) => void;
 }) {
-  const { conflictModal, closeConflictModal } = useUIStore(
-    useShallow((s) => ({
-      conflictModal: s.conflictModal,
-      closeConflictModal: s.closeConflictModal,
-    })),
-  );
+  const conflictModal = useUIStore((s) => s.conflictModal);
 
   if (!conflictModal) return null;
 
@@ -99,16 +126,17 @@ export function ConflictModalWrapper({
   return (
     <ConflictModal
       filePath={filePath}
+      key={filePath}
       onKeepLocal={() => {
-        closeConflictModal();
+        conflictAnswered(filePath);
         onKeepLocal(filePath);
       }}
       onMerge={() => {
-        closeConflictModal();
+        mergeConflictOnScreen();
         onMerge(filePath, base, externalMtime);
       }}
       onReload={() => {
-        closeConflictModal();
+        conflictAnswered(filePath);
         onReload(filePath, externalMtime);
       }}
     />

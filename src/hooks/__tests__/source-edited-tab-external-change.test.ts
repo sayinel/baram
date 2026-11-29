@@ -51,6 +51,7 @@ import { Paragraph } from "../../extensions/nodes/paragraph";
 import { isTabUnsaved, useEditorStore } from "../../stores/editor/editor";
 import { useFileStore } from "../../stores/file/file";
 import { useUIStore } from "../../stores/ui/ui";
+import { conflictAnswered } from "../conflict-turns";
 import { resumeKeepaliveTab } from "../tab-switching/resume-keepalive-tab";
 import { saveOutgoingTab } from "../tab-switching/save-outgoing-tab";
 import { shouldDeferSave } from "../use-auto-save";
@@ -100,7 +101,11 @@ beforeEach(() => {
     fileMtimes: new Map(),
     openFiles: new Map(),
   });
-  useUIStore.setState({ conflictModal: null });
+  useUIStore.setState({
+    conflictMerging: null,
+    conflictModal: null,
+    conflictsWaiting: [],
+  });
   useUIStore.getState().dismissToast();
   useEditorStore.setState({
     activeTabId: null,
@@ -199,7 +204,7 @@ describe("§3.6 the watcher asks about a source-edited tab (#789 D)", () => {
     expect(useUIStore.getState().conflictModal?.filePath).toBe(NOTE);
 
     // 모달의 Reload 버튼이 하는 일(`ConflictModalWrapper` → `reloadAfterConflictConsent`).
-    useUIStore.getState().closeConflictModal();
+    conflictAnswered(NOTE);
     reloadAfterConflictConsent(NOTE, 5_000);
     await flush();
     expect(buffers.get("a")).toBe(THEIRS);

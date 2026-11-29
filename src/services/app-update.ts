@@ -135,10 +135,11 @@ export async function installAppUpdate(): Promise<void> {
     store.setInstallDeferred();
     // Another question keeps the screen. Replaced now, the button about to be pressed would answer
     // this one instead, and Don't Save for a quit would install and restart. Beneath the conflict
-    // modal this one would still take the focus, so Enter there would install. The package stays,
-    // so pressing Install again asks.
+    // modal this one would still take the focus, so Enter there would install. §3.6 A conflict in its
+    // merge (`conflictMerging`) is still being answered, and this one would open over the merge view.
+    // The package stays, so pressing Install again asks.
     const ui = useUIStore.getState();
-    if (!ui.unsavedModal && !ui.conflictModal) {
+    if (!ui.unsavedModal && !ui.conflictModal && ui.conflictMerging === null) {
       ui.openUnsavedModal({ intent: "installUpdate" });
     }
     return;

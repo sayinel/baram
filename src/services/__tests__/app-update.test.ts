@@ -13,6 +13,11 @@ const flushChatPersistMock = vi.hoisted(() =>
 
 import type { EditorTab } from "../../stores/editor/editor";
 
+import {
+  askAboutConflict,
+  conflictAnswered,
+  mergeConflictOnScreen,
+} from "../../hooks/conflict-turns";
 import { useEditorStore } from "../../stores/editor/editor";
 import { useSettingsStore } from "../../stores/settings/store";
 import { useAppUpdateStore } from "../../stores/system/app-update";
@@ -62,7 +67,13 @@ beforeEach(() => {
     dialogOpen: false,
     fallbackOpened: false,
   });
-  useUIStore.setState({ conflictModal: null, toast: null, unsavedModal: null });
+  useUIStore.setState({
+    conflictMerging: null,
+    conflictModal: null,
+    conflictsWaiting: [],
+    toast: null,
+    unsavedModal: null,
+  });
   useSettingsStore.setState({ autoCheckUpdates: true });
   useEditorStore.setState({
     activeTabId: null,
@@ -529,7 +540,7 @@ describe("installAppUpdate — unsaved work", () => {
   it("does not open beneath the conflict modal, and asks when pressed again", async () => {
     const { download, install } = await findUpdate();
     useEditorStore.setState({ tabs: [fileTab("a", true)] });
-    useUIStore.getState().openConflictModal("/v/a.md", 1, "base");
+    askAboutConflict("/v/a.md", 1, "base");
 
     await installAppUpdate();
 
@@ -537,10 +548,32 @@ describe("installAppUpdate — unsaved work", () => {
     expect(install).not.toHaveBeenCalled();
     expect(useAppUpdateStore.getState().status).toBe("available");
 
-    useUIStore.getState().closeConflictModal();
+    conflictAnswered("/v/a.md");
     await installAppUpdate();
 
     expect(download).toHaveBeenCalledOnce();
+    expect(useUIStore.getState().unsavedModal).toEqual({
+      intent: "installUpdate",
+    });
+  });
+
+  // §3.6 A conflict gone on to its merge is still being answered; the question would open over the
+  // merge view and take its focus. 이것을 실패시키는 것: `conflictMerging` 검사를 지우면 병합 화면 위에
+  // 질문이 열린다.
+  it("does not open over a merge under way, and asks once the merge is written", async () => {
+    const { install } = await findUpdate();
+    useEditorStore.setState({ tabs: [fileTab("a", true)] });
+    askAboutConflict("/v/a.md", 1, "base");
+    mergeConflictOnScreen();
+
+    await installAppUpdate();
+
+    expect(useUIStore.getState().unsavedModal).toBeNull();
+    expect(install).not.toHaveBeenCalled();
+
+    conflictAnswered("/v/a.md");
+    await installAppUpdate();
+
     expect(useUIStore.getState().unsavedModal).toEqual({
       intent: "installUpdate",
     });

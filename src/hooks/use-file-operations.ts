@@ -95,20 +95,6 @@ export function reloadAfterConflictConsent(
   );
 }
 
-/**
- * §Phase5: Show the conflict modal for a file that changed externally while its tab had unsaved
- * edits (`isTabUnsaved`).
- * The modal is driven by UIStore — ConflictModalWrapper in AppDialogs.tsx renders it.
- * §3.6 `base` is the merge base (`mergeBaseOf`), `null` with none recorded.
- */
-export function showConflictModal(
-  filePath: string,
-  externalMtime: number,
-  base: null | string,
-): void {
-  useUIStore.getState().openConflictModal(filePath, externalMtime, base);
-}
-
 /** §3.5 The newest auto-reload started per path; an older one that finishes later stands down. */
 const reloadGenerations = new Map<string, number>();
 let reloadCounter = 0;

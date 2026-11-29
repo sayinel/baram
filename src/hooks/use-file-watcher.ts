@@ -13,7 +13,8 @@ import { isTabUnsaved, useEditorStore } from "../stores/editor/editor";
 import { useFileStore } from "../stores/file/file";
 import { mergeBaseOf } from "../utils/editor/conflict-merge";
 import { logger } from "../utils/logger";
-import { showConflictModal, triggerAutoReload } from "./use-file-operations";
+import { askAboutConflict } from "./conflict-turns";
+import { triggerAutoReload } from "./use-file-operations";
 
 /** Directories and patterns to ignore (mirrors list_dir skip logic in Rust) */
 const SKIP_DIRS = new Set([
@@ -179,8 +180,9 @@ export function useFileWatcher() {
                 logger.warn("useFileWatcher: triggerAutoReload failed", err),
               );
             } else {
-              // §3.6 The 3-way base: what the app last knew to be on disk, not `openFiles`.
-              showConflictModal(filePath, externalMtime, mergeBaseOf(filePath));
+              // §3.6 The 3-way base: what the app last knew to be on disk, not `openFiles`. Asked now,
+              // or after the conflict being answered (#789 B).
+              askAboutConflict(filePath, externalMtime, mergeBaseOf(filePath));
             }
           }),
         ]);
