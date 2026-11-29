@@ -143,14 +143,12 @@ interface EditorState {
    * has no business costing the user their undo stack, cursor, or node views.
    *
    * §3.6 `"reload"` builds the document anew as `"fresh"` does, from text that is the file: as just
-   * read from disk (`triggerAutoReload`), or as just written to it (the conflict merge's apply,
-   * `applyConflictMerge`). The new document is then the tab's saved state, and the next edit is
-   * compared with it. Compared with the baseline from before — the document last installed or saved
-   * — an edit that brought that document back read as no change and was never saved. A `"fresh"`
-   * refresh may carry text not saved yet (a panel's write into the tab's text, which marks the tab
-   * dirty), so it keeps the baseline it had. The snapshot restore passes `"fresh"` with no path
-   * (`snapshot.ts`): it rebuilds the active tab whether or not its file was restored, and keeps the
-   * old baseline.
+   * read from disk (`triggerAutoReload`, §71 the snapshot restore), or as just written to it (the
+   * conflict merge's apply, `applyConflictMerge`). The new document is then the tab's saved state, and
+   * the next edit is compared with it. Compared with the baseline from before — the document last
+   * installed or saved — an edit that brought that document back read as no change and was never
+   * saved. A `"fresh"` refresh may carry text not saved yet (a panel's write into the tab's text,
+   * which marks the tab dirty), so it keeps the baseline it had.
    */
   contentRefreshMode: "fresh" | "patch" | "reload";
   /**
