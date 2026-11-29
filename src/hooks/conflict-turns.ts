@@ -60,6 +60,25 @@ export function askAboutConflictAgain(filePath: string): void {
 }
 
 /**
+ * §3.6 Asks about `filePath`'s conflict as it stands now (`conflictNow`), if there is still one to ask.
+ * For a caller that finds the tab unsaved some time after the change was reported: an auto-reload whose
+ * read ended after the tab was edited (`triggerAutoReload`). The change that reload read may be older
+ * than one the watcher has asked about since, and asked with its mtime the modal would answer that older
+ * change: Reload would record it as the last save, and the newer one would hold the file's auto-saves
+ * off with nothing left to ask. The conflict may also have been answered during the read — Keep Local
+ * lowers the guard at once, before its save makes the tab clean.
+ *
+ * A lowered guard reads as an answered conflict. Not covered: a change reported with mtime 0 (the
+ * backend could not read the file's mtime, `mtime_ms`) never raises the guard, so this asks nothing
+ * about it, and nothing holds the tab's saves back from writing over it (`shouldDeferSave`).
+ */
+export function askAboutConflictNow(filePath: string): void {
+  const conflict = conflictNow(filePath);
+  if (conflict === null) return;
+  askAboutConflict(filePath, conflict.externalMtime, conflict.base);
+}
+
+/**
  * §3.6 `filePath`'s conflict was answered: Reload or Keep Local in the modal, or its merge written. The
  * conflict that has waited longest, of those still to ask, is asked next.
  */

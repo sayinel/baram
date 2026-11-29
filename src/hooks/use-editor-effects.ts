@@ -221,6 +221,16 @@ export function useEditorEffects({
     if (contentRefreshPath !== null && contentRefreshPath !== tab.filePath) {
       return;
     }
+    // §3.6 Nothing here asks whether the tab has unsaved edits. A `"patch"` or `"reload"` from
+    // `triggerAutoReload` comes right after its re-check, with nothing awaited between. That store update
+    // renders in the SyncLane (`useSyncExternalStore`) in a microtask, and React runs a SyncLane commit's
+    // passive effects before the commit returns, so this runs before the next task — and a keystroke is a
+    // task (`auto-reload-edit-during-read.test.tsx` pins the order). A check here could not ask well
+    // anyway: by now the reload has lowered the guard (`updateLastSaveMtime`) and, where every tab takes
+    // its text, moved the merge base to that text. Not covered: a tab whose document is still loading
+    // is flagged instead (`reloadReachesDocument`), and `rereadMissedReload` patches it when its install
+    // ends. Typing into a loading document marks nothing unsaved (`shouldSkipDirty`), so neither check
+    // sees it, and that patch replaces a block typed into.
     const content = useFileStore.getState().openFiles.get(tab.filePath);
     if (content === undefined) return;
     if (!reloadReachesDocument(tab.id, tab.filePath)) return;

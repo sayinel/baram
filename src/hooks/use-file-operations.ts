@@ -39,6 +39,7 @@ import { notifyJournalChanged } from "../utils/journal/journal-events";
 import { logger } from "../utils/logger";
 import { openFileByPath } from "../utils/open-file";
 import { basename } from "../utils/path-utils";
+import { askAboutConflictNow } from "./conflict-turns";
 import { requestCloseWorkspace } from "./use-close-guard";
 
 export interface AutoReloadOptions {
@@ -95,6 +96,14 @@ export function reloadAfterConflictConsent(
   );
 }
 
+/** §3.6 Whether a tab showing `filePath` has unsaved edits, in either of its places (`isTabUnsaved`, §82). */
+function fileHasUnsavedTab(filePath: string): boolean {
+  const { sourceEditedTabs, tabs } = useEditorStore.getState();
+  return tabs.some(
+    (t) => t.filePath === filePath && isTabUnsaved(t, sourceEditedTabs),
+  );
+}
+
 /** §3.5 The newest auto-reload started per path; an older one that finishes later stands down. */
 const reloadGenerations = new Map<string, number>();
 let reloadCounter = 0;
@@ -107,7 +116,9 @@ export function pendingReloadPaths(): number {
 /**
  * Auto-reload a file from disk when an external change is detected and the tab
  * has no unsaved edits (`isTabUnsaved`) — or, with `force`, once the user agreed to drop them.
- * Updates openFiles, syncs mtime, and triggers editor refresh via contentRefreshKey.
+ * Without `force`, a tab with unsaved edits by the time the read ends is asked about instead
+ * (`askAboutConflictNow`). Updates openFiles, syncs mtime, and triggers editor refresh via
+ * contentRefreshKey.
  */
 export async function triggerAutoReload(
   filePath: string,
@@ -151,6 +162,21 @@ export async function triggerAutoReload(
       .tabs.some((t) => owners.has(t.id) && t.filePath === filePath);
   if (ownerLeft) return;
 
+  // §3.6 The caller judged the file's tab to have no unsaved edits (`isTabUnsaved`; `openTab` keeps one
+  // tab per path), but before the read. Asked again here, after the last wait: an edit made during the
+  // read is not in the disk text, and what follows writes over it — the refresh rebuilds the active
+  // tab's document or patches it outside the history, leaving no undo step that brings the edit back,
+  // and `updateLastSaveMtime` lowers the guard (`shouldDeferSave`) that holds back the next save of a tab
+  // left meanwhile. Nothing of this reload has been written yet, so the merge base (`mergeBaseOf`) is
+  // still the disk text the tab descends from. The conflict is asked as it stands now
+  // (`askAboutConflictNow`), not with this reload's mtime. From here to the refresh effect nothing
+  // waits — why that effect asks nothing again is beside it, in `use-editor-effects.ts`. `force` is the
+  // user's consent to drop the edits.
+  if (!options.force && fileHasUnsavedTab(filePath)) {
+    askAboutConflictNow(filePath);
+    return;
+  }
+
   // §312 ‼️ 캐시를 덮기 **전에** 잡는다. 이 값과 아래 디스크 글 기록이 "버퍼가 갈라졌는가"의
   // 기준선인데, setFileContent가 먼저 돌면 그 자리에 이미 새 내용이 들어와 모든 버퍼가 갈라져 보인다.
   // §3.6 디스크 글 기록도 바꾸기 전에 — 아래 `updateLastSaveMtime` 이 이 리로드의 글로 바꾼다.
@@ -174,23 +200,16 @@ export async function triggerAutoReload(
   // Sync mtime so the next auto-save doesn't see a false conflict
   //
   // §3.6 And the disk text a later merge starts from (`diskTexts`) — only when every tab showing the
-  // file takes this text. A diverged source buffer kept above, or a dirty background tab left as it is
-  // below (no `force`), does not descend from it, and a merge against it would take that tab's lines
-  // back as the other side's change. The binary sentinel "" is not the file's text.
-  const { activeTabId: shownTabId, tabs: shownTabs } =
-    useEditorStore.getState();
-  const leftBehind =
-    kept > 0 ||
-    (!options.force &&
-      shownTabs.some(
-        (t) => t.filePath === filePath && t.isDirty && t.id !== shownTabId,
-      ));
+  // file takes this text. A diverged source buffer kept above does not descend from it, and a merge
+  // against it would take that tab's lines back as the other side's change. A tab marked unsaved
+  // (`isTabUnsaved`) gets this far only with `force`: without it, the re-check above stops the reload.
+  // The binary sentinel "" is not the file's text.
   useFileStore
     .getState()
     .updateLastSaveMtime(
       filePath,
       externalMtime,
-      isBinary || leftBehind ? null : freshContent,
+      isBinary || kept > 0 ? null : freshContent,
     );
 
   // §313 이 파일을 배경에 두고 있는 탭들의 캐시된 PM 상태를 무효로 만든다. 활성 탭은
@@ -198,8 +217,9 @@ export async function triggerAutoReload(
   // 갱신한 `openFiles`를 다시 읽어야 한다 — 그러지 않으면 옛 문서가 복원되고 다음
   // 저장이 이 변경을 파일에서 지운다.
   //
-  // ‼️ dirty 탭은 건너뛴다 — 그 캐시는 아직 저장되지 않은 편집을 들고 있고, 표시를 달면
-  // 탭 전환이 그것을 버린다. `force`는 사용자가 "로컬 편집을 버려도 좋다"고 말한 경우다.
+  // ‼️ 저장 안 된 편집을 든 탭의 캐시에 표시를 달면 탭 전환이 그 편집을 버린다. 저장 안 됨이 적힌
+  // 탭(`isTabUnsaved`)은 `force` 없이는 여기까지 오지 않는다 — 위 재확인이 리로드를 멈춘다. `force`는
+  // 사용자가 "로컬 편집을 버려도 좋다"고 말한 경우다.
   //
   // §3.6 그래서 force 면 이 파일의 문서 탭(소스 모드가 아닌 마크다운 탭)은 디스크 글을 받는다 — 활성
   // 탭은 아래 refresh 로, 배경 탭은 돌아올 때. 그 탭들의 `isDirty` 를 내린다. 남기면 다음 바깥 변경마다
@@ -215,7 +235,6 @@ export async function triggerAutoReload(
       markDirty(t.id, false);
     }
     if (t.id === activeTabId) continue;
-    if (t.isDirty && !options.force) continue;
     markContentStale(t.id);
   }
 
@@ -669,7 +688,8 @@ export function useFileOperations({
  * 지운다. 거꾸로 `diskTexts` 하나만 보면, 그런 쓰기 뒤 탭 전환이 `openFiles` 에서 채운 코드 파일의
  * 버퍼(`use-tab-switching.ts`)를 갈라진 것으로 읽는다. 이것은 마지막 방어선이다 — 저장
  * 안 된 편집이 있는 탭은 force 없이 `triggerAutoReload` 를 부르는 두 입구(워처의 `file:changed`,
- * keep-alive 탭 복귀)가 `isTabUnsaved` 로 먼저 충돌 모달로 보낸다(§82, #789 D). 마크다운 소스
+ * keep-alive 탭 복귀)가 `isTabUnsaved` 로 먼저 충돌 모달로 보내고, 읽기 뒤에 `triggerAutoReload` 가
+ * 같은 판정을 다시 해 읽는 사이에 생긴 편집도 그리로 보낸다(§82, #789 D). 마크다운 소스
  * 모드의 편집은 `isDirty` 가 아니라 `sourceEditedTabs` 에 적히므로(tab-surface-renderers.tsx 의
  * `onChange`) 두 입구가 그것까지 봐야 한다. 이 관문만으로는 지켜지지 않는다. keep-alive 가 아닌
  * 소스 모드 탭은 떠날 때 `saveOutgoingTab` 이 버퍼를 `openFiles` 에 넣어 캐시와 같아 보이고, 버퍼를
@@ -721,7 +741,8 @@ function syncSourceBuffers(
     // 고르면 앞의 바깥 글이 뒤의 바깥 글을 덮는다(#789 D).
     //
     // force 없는 리로드에는 표시를 건드리지 않는다. 그 리로드는 저장 안 된 글이 없다고 판정된 탭에만
-    // 오지만(위 doc 의 두 입구), 판정이 빗나가 글을 덮는 날에는 표시가 남은 유일한 흔적이다.
+    // 오지만(위 doc 의 두 입구와 `triggerAutoReload` 의 읽기 뒤 재확인), 판정이 빗나가 글을 덮는 날에는
+    // 표시가 남은 유일한 흔적이다.
     if (force) {
       markSourceEdited(tab.id, false);
       markDirty(tab.id, false);
