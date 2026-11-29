@@ -281,3 +281,21 @@ export function writeFile(path: string, content: string): Promise<void> {
   });
   return write;
 }
+
+/**
+ * §3.6 What this webview still has queued or running for `path`, if anything: settles, success or
+ * failure, when the last of it does. The watcher waits on it before it judges an echo
+ * (`use-file-watcher.ts`, #1031).
+ *
+ * What makes the wait enough: anything awaiting this runs after the continuations of the callers that
+ * awaited `writeFile` itself. `settled` hangs off `write` before `writeFile` returns, so its reaction is
+ * queued ahead of the caller's, and the reactions to `settled` are queued only when it runs. A record of
+ * `lastSaveMtime` made synchronously right after `await writeFile(…)` — in the same function, or in a
+ * `.then` on its promise — is in place by then. The callers of `updateLastSaveMtime(…, Date.now(), …)`
+ * record that way, except `openFileInTab` (`journal-file-service.ts`), which seeds the tab it opens after
+ * its caller's write (grep, 2026-11-29). A record made in a caller of the function that awaited
+ * `writeFile`, as that one is, comes later and is not covered.
+ */
+export function writeInFlight(path: string): Promise<void> | undefined {
+  return pendingWrites.get(path);
+}

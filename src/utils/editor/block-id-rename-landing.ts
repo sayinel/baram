@@ -309,9 +309,10 @@ function landInText(op: CommittedBlockIdRename, draining: boolean): Landing {
 
 /**
  * The tab was closed within the round trip: the saved file is the document.
- * `writeFile` is the app's atomic write and keeps the watcher quiet, so the
- * index is refreshed here; a failure of that leaves the file right and only
- * the backlinks stale, which is logged apart from a failed write.
+ * The watcher's echo of this write reaches the link index through the batched
+ * sync (`use-vault-change-sync.ts`), which waits for the events to settle, so the
+ * index is refreshed here at once; a failure of that leaves the file right and
+ * only the backlinks stale, which is logged apart from a failed write.
  */
 async function landOnDisk(op: CommittedBlockIdRename): Promise<Landing> {
   try {

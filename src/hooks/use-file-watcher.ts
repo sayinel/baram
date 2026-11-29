@@ -8,7 +8,7 @@ import type { FileEntry } from "../stores/file/file";
 
 import { useShallow } from "zustand/shallow";
 
-import { watchDir } from "../ipc/invoke";
+import { watchDir, writeInFlight } from "../ipc/invoke";
 import { isTabUnsaved, useEditorStore } from "../stores/editor/editor";
 import { useFileStore } from "../stores/file/file";
 import { mergeBaseOf } from "../utils/editor/conflict-merge";
@@ -135,55 +135,9 @@ export function useFileWatcher() {
             scheduleFlush();
           }),
           listen<ChangedPayload>("file:changed", (event) => {
-            const filePath = event.payload.path;
-            const externalMtime = event.payload.mtime;
-
-            // Ignore changes to files that are not open
-            const isOpen = useFileStore.getState().openFiles.has(filePath);
-            if (!isOpen) return;
-
-            // Ignore self-write echoes: an atomic save (tmp + rename) can surface
-            // as a file:changed event. If the reported mtime is not newer than our
-            // own last save, this was almost certainly triggered by our own write.
-            const prevMtime = useFileStore.getState().getFileMtime(filePath);
-            if (
-              prevMtime &&
-              externalMtime > 0 &&
-              externalMtime <= prevMtime.lastSaveMtime
-            ) {
-              return;
-            }
-
-            // Record the external mtime
-            useFileStore
-              .getState()
-              .updateCanReloadMtime(filePath, externalMtime);
-
-            // §3.6 "Unsaved" lives in two places (§82): `isDirty` for the WYSIWYG document,
-            // `sourceEditedTabs` for a markdown buffer edited in source mode. Asking only the first
-            // sent a source-edited tab to the auto-reload. That replaced its buffer with the disk
-            // text once leaving the tab had put the buffer in `openFiles`; where the buffer survived,
-            // the reload cleared the mtime guard and the next save wrote over the external change
-            // (#789 D).
-            const { sourceEditedTabs, tabs } = useEditorStore.getState();
-            const tab = tabs.find((t) => t.filePath === filePath);
-            const unsaved = isTabUnsaved(tab, sourceEditedTabs);
-
-            if (!unsaved) {
-              // §313 앱 자신의 쓰기는 외부 변경이 아니다 — 토스트도, 실행 취소를
-              // 버리는 재구축도 하지 않는다. 저장 안 된 탭은 아래 그대로다: 앱이 디스크에
-              // 쓴 것과 사용자가 버퍼에 친 것이 갈라져 있으므로 동의 없이 어느 한쪽을
-              // 버릴 수 없고, 그 판단은 충돌 모달이 사용자에게 묻는다.
-              triggerAutoReload(filePath, externalMtime, {
-                appOrigin: event.payload.origin === "app",
-              }).catch((err) =>
-                logger.warn("useFileWatcher: triggerAutoReload failed", err),
-              );
-            } else {
-              // §3.6 The 3-way base: what the app last knew to be on disk, not `openFiles`. Asked now,
-              // or after the conflict being answered (#789 B).
-              askAboutConflict(filePath, externalMtime, mergeBaseOf(filePath));
-            }
+            judgeChange(event.payload).catch((err) =>
+              logger.warn("useFileWatcher: judging a change failed", err),
+            );
           }),
         ]);
 
@@ -258,6 +212,67 @@ export function useFileWatcher() {
 function fileName(path: string): string {
   const idx = path.lastIndexOf("/");
   return idx >= 0 ? path.substring(idx + 1) : path;
+}
+
+/** What an open file's tab does about a `file:changed` the watcher reported for it. */
+async function judgeChange({
+  mtime: externalMtime,
+  origin,
+  path: filePath,
+}: ChangedPayload): Promise<void> {
+  // §3.6 The echo of this webview's own write can arrive before that write's call returns: the
+  // watcher hears the rename, and the IPC answer comes on its own (#1031). A tab's save records
+  // `lastSaveMtime` right after its write resolves, and judged ahead of that record its own echo
+  // reads as newer than the last save — a conflict modal about the tab's own save once more has been
+  // typed into it. So the writes to this path land first (`writeInFlight` says why that is enough).
+  // With none running nothing is awaited, and the judgement runs as the event arrives.
+  const inFlight = writeInFlight(filePath);
+  if (inFlight) await inFlight;
+
+  // Ignore changes to files that are not open
+  const isOpen = useFileStore.getState().openFiles.has(filePath);
+  if (!isOpen) return;
+
+  // Ignore self-write echoes: an atomic save (tmp + rename) surfaces as a file:changed event. If
+  // the reported mtime is not newer than our own last save, this was almost certainly triggered by
+  // our own write.
+  const prevMtime = useFileStore.getState().getFileMtime(filePath);
+  if (
+    prevMtime &&
+    externalMtime > 0 &&
+    externalMtime <= prevMtime.lastSaveMtime
+  ) {
+    return;
+  }
+
+  // Record the external mtime
+  useFileStore.getState().updateCanReloadMtime(filePath, externalMtime);
+
+  // §3.6 "Unsaved" lives in two places (§82): `isDirty` for the WYSIWYG document,
+  // `sourceEditedTabs` for a markdown buffer edited in source mode. Asking only the first
+  // sent a source-edited tab to the auto-reload. That replaced its buffer with the disk
+  // text once leaving the tab had put the buffer in `openFiles`; where the buffer survived,
+  // the reload cleared the mtime guard and the next save wrote over the external change
+  // (#789 D).
+  const { sourceEditedTabs, tabs } = useEditorStore.getState();
+  const tab = tabs.find((t) => t.filePath === filePath);
+  const unsaved = isTabUnsaved(tab, sourceEditedTabs);
+
+  if (!unsaved) {
+    // §313 앱 자신의 쓰기는 외부 변경이 아니다 — 토스트도, 실행 취소를
+    // 버리는 재구축도 하지 않는다. 저장 안 된 탭은 아래 그대로다: 앱이 디스크에
+    // 쓴 것과 사용자가 버퍼에 친 것이 갈라져 있으므로 동의 없이 어느 한쪽을
+    // 버릴 수 없고, 그 판단은 충돌 모달이 사용자에게 묻는다.
+    triggerAutoReload(filePath, externalMtime, {
+      appOrigin: origin === "app",
+    }).catch((err) =>
+      logger.warn("useFileWatcher: triggerAutoReload failed", err),
+    );
+  } else {
+    // §3.6 The 3-way base: what the app last knew to be on disk, not `openFiles`. Asked now,
+    // or after the conflict being answered (#789 B).
+    askAboutConflict(filePath, externalMtime, mergeBaseOf(filePath));
+  }
 }
 
 function parentDir(path: string): string {

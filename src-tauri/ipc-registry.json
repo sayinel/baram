@@ -2164,7 +2164,7 @@
       "spec": "§3.2",
       "phase": 1,
       "milestone": "M2",
-      "description": "파일 변경 감지 (notify). origin=app은 이 앱의 write_file이 만든 변경 — 외부 변경으로 취급하면 안 된다 (§313)"
+      "description": "파일 내용 변경 감지 (notify). 데이터 · 메타데이터 수정 이벤트와, rename 뒤 그 이름에 파일이 있는 경우(임시 파일을 rename 하는 저장 — 앱의 write_file · sed -i 등 — 와 이동, #1031)에 나간다. 앱의 rename_file 이 옮긴 파일에는 나가지 않는다. origin=app은 이 앱의 write_file · create_file이 만든 변경 — 외부 변경으로 취급하면 안 된다 (§313)"
     },
     {
       "name": "file:created",
@@ -2175,7 +2175,7 @@
       "spec": "§3.2",
       "phase": 1,
       "milestone": "M2",
-      "description": "파일 생성 감지"
+      "description": "파일 생성 감지 — rename 뒤 그 이름에 파일 · 폴더가 있는 경우도 포함한다. 파일이면 file:changed 가 함께 나간다(앱의 rename_file 이 옮긴 파일은 빼고)"
     },
     {
       "name": "file:deleted",

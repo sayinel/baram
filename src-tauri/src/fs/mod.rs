@@ -167,17 +167,61 @@ pub async fn read_file(path: &str) -> Result<String, FsError> {
 /// Unique tmp suffix per call prevents concurrent writes from overwriting
 /// each other's tmp file (auto-save vs manual-save race).
 pub async fn write_file(path: &str, content: &str) -> Result<(), FsError> {
-    let tmp_path = format!("{}.{}.tmp", path, uuid::Uuid::new_v4().as_simple());
-    tokio::fs::write(&tmp_path, content).await?;
-    tokio::fs::rename(&tmp_path, path).await.map_err(|e| {
-        // 실패 시 임시 파일 삭제 시도
-        let _ = std::fs::remove_file(&tmp_path);
-        FsError::ReadError(e)
-    })?;
-    // §313 방금 만든 mtime을 남긴다 — 이 자리와 `create_file` 의 같은 호출이 "앱의 쓰기"와
-    // "남의 쓰기"를 가르는 기록을 남긴다. 아래 `is_app_write` 주석 참조.
-    note_app_write(Path::new(path));
-    Ok(())
+    StagedWrite::stage(path, content).await?.land().await
+}
+
+/// §313 반쯤 한 쓰기 — 글은 임시 파일에 다 썼고 기록은 예약했지만, 아직 대상 위로 rename 하지 않았다.
+///
+/// "앱의 쓰기" 와 "남의 쓰기" 를 가르는 기록이 rename **전에** 있어야 해서 두 단계다(`Reservation`):
+/// 워처는 rename 을 `write_file` 이 돌아오기 전에 들을 수 있다. rename 은 옮기는 파일의 mtime 을
+/// 건드리지 않으므로(POSIX `rename(2)` 이 갱신하라는 것은 두 부모 디렉터리의 시각이다. APFS 실측 —
+/// 아래 `a_reservation_made_before_the_rename_vouches_for_the_file_it_puts_there`) 워처가 대상에서 읽을
+/// mtime 은 임시 파일의 것이다.
+struct StagedWrite {
+    path: String,
+    tmp_path: String,
+    tmp_mtime: u64,
+    reservation: Option<Reservation>,
+}
+
+impl StagedWrite {
+    async fn stage(path: &str, content: &str) -> Result<Self, FsError> {
+        let tmp_path = format!("{}.{}.tmp", path, uuid::Uuid::new_v4().as_simple());
+        tokio::fs::write(&tmp_path, content).await?;
+        let tmp_mtime = mtime_ms(Path::new(&tmp_path));
+        Ok(StagedWrite {
+            reservation: reserve(Path::new(path), AppWriteKind::Wrote, tmp_mtime),
+            path: path.to_owned(),
+            tmp_path,
+            tmp_mtime,
+        })
+    }
+
+    async fn land(self) -> Result<(), FsError> {
+        let StagedWrite {
+            path,
+            tmp_path,
+            tmp_mtime,
+            reservation,
+        } = self;
+        tokio::fs::rename(&tmp_path, &path).await.map_err(|e| {
+            // 실패 시 임시 파일 삭제 시도 — `reservation` 은 여기서 버려지며 기록을 거둔다
+            let _ = std::fs::remove_file(&tmp_path);
+            FsError::ReadError(e)
+        })?;
+        if let Some(reservation) = reservation {
+            reservation.keep();
+        }
+        // 볼륨이 있던 이름을 지키면(`entry_key` 주석) 워처는 그 이름으로 온다 — 같은 쓰기를 그 이름으로도
+        // 남긴다. mtime 은 임시 파일의 것이다: rename 이 mtime 을 지니는 볼륨에서 rename 뒤에 읽은 값이
+        // 그와 다르면 그 사이 남이 쓴 것이고, 그것을 앱의 쓰기로 적으면 남의 편집이 앱의 것으로 둔갑한다.
+        let target = Path::new(&path);
+        let key = app_write_key(target);
+        if key != entry_key(target) {
+            record(key, AppWriteKind::Wrote, tmp_mtime);
+        }
+        Ok(())
+    }
 }
 
 /// §4.3 **새** 파일을 만든다 — 경로에 무엇이든(파일 · 디렉터리 · 링크) 이미 있으면 거부하고
@@ -227,7 +271,7 @@ pub async fn create_file(path: &str, content: &str) -> Result<(), FsError> {
     Ok(())
 }
 
-/// §313 앱이 방금 만든 mtime과 **그것을 기록한 시각**.
+/// §313 앱이 한 일의 기록 하나 — 그 일이 남긴 mtime 과 **그것을 기록한 시각**.
 struct AppWrite {
     /// 단조 시계다(`Instant`). 벽시계를 쓰면 NTP 보정이나 사용자의 시계 변경이 기록을
     /// 임의로 늙게/젊게 만든다. 맥이 잠든 동안 `Instant`가 멈추는 것은 기록을 실제보다
@@ -235,6 +279,19 @@ struct AppWrite {
     /// 둔갑하는 쪽)으로는 절대 기울지 않는다.
     at: std::time::Instant,
     mtime: u64,
+    kind: AppWriteKind,
+    /// 거둘 예약을 찾는 번호(`Reservation`) — 같은 열쇠 · mtime 의 기록이 둘일 수 있다.
+    id: u64,
+}
+
+/// §313 · §3.6 앱이 그 경로에 한 일. 워처는 둘을 같은 rename(`Modify(Name)`)으로 듣는다 — 저장은 임시
+/// 파일을 대상 위로 rename 하고(`write_file`), 이동도 rename 이다(`rename_file`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppWriteKind {
+    /// 새 글을 썼다 — `file:changed` 의 `origin: "app"`.
+    Wrote,
+    /// 있던 글을 이 이름으로 옮겼다 — 글이 바뀌지 않았으므로 `file:changed` 를 내지 않는다.
+    Moved,
 }
 
 /// §313 기록이 유효한 시간.
@@ -257,16 +314,24 @@ struct AppWrite {
 /// 이 파일에 쓴 지 1분 안에, 하필 그 mtime을 복원하는 외부 쓰기가 온다"는 우연 하나뿐이다.
 const APP_WRITE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// §313 앱이 마지막으로 한 쓰기의 기록 — 경로별 한 칸.
+/// §313 앱이 최근에 한 쓰기 · 이동의 기록 — 경로마다 `APP_WRITE_TTL` 안의 여러 칸.
 ///
-/// 워처는 자기 프로세스가 쓴 파일도 남이 쓴 파일과 똑같은 `Modify(Data(Content))`로
-/// 본다. 그래서 판정을 **이벤트를 받는 자리가 아니라 쓰는 자리**에 둔다: 기록을 남기는 것은
-/// 쓰는 함수 쪽(`write_file`, `create_file`)이라, 그 위의 호출자가 스스로를 "이건 내 쓰기다"
-/// 라고 신고할 필요가 없다 — 신고를 잊을 수 있는 자리를 호출자마다 만들지 않는 것이 요점이다.
-/// 그 대신 문서를 쓰는 Rust 함수를 새로 더하면 그 함수가 `note_app_write` 를 불러야 한다.
-fn app_writes() -> &'static std::sync::Mutex<std::collections::HashMap<String, AppWrite>> {
+/// 워처는 자기 프로세스가 쓴 파일도 남이 쓴 파일과 똑같은 이벤트로 본다. 그래서 판정을 **이벤트를
+/// 받는 자리가 아니라 쓰는 자리**에 둔다: 기록을 남기는 것은 쓰는 함수 쪽(`write_file`, `create_file`,
+/// `rename_file`)이라, 그 위의 호출자가 스스로를 "이건 내 쓰기다" 라고 신고할 필요가 없다 — 신고를 잊을
+/// 수 있는 자리를 호출자마다 만들지 않는 것이 요점이다. 그 대신 문서를 쓰거나 옮기는 Rust 함수를 새로
+/// 더하면 그 함수가 기록을 남겨야 한다 — rename 으로 놓으면 rename 전에 `reserve`, 제자리에 쓰면 쓴 뒤
+/// `note_app_write`. 기록하지 않는 앱의 쓰기는 바깥 변경으로 들린다 — 예: `commands/fs_cmd.rs` 의
+/// `write_binary_file` · `export_binary_file` · `copy_file` · `import_file` · `import_dir`, zip 추출
+/// (`extract_zip`), 스냅샷 복원.
+///
+/// 한 칸이 아닌 이유: 기록은 rename 전에 들어가고, 워처는 이벤트를 처리하는 때 디스크의 mtime 을 읽는다.
+/// 앞 쓰기의 이벤트를 다음 쓰기가 기록을 남긴 뒤 · rename 하기 전에 처리하면 디스크는 앞 쓰기의 mtime
+/// 이다. 파일 rename 이 옮긴 노트를 곧바로 고쳐 쓸 때(`rename/passes.rs`)도 이동과 쓰기의 기록이 함께
+/// 있어야 한다.
+fn app_writes() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<AppWrite>>> {
     static APP_WRITES: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, AppWrite>>,
+        std::sync::Mutex<std::collections::HashMap<String, Vec<AppWrite>>>,
     > = std::sync::OnceLock::new();
     APP_WRITES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
@@ -282,52 +347,129 @@ pub fn mtime_ms(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// 이 `file:changed`가 **앱 자신의 쓰기**인가.
+/// 이 경로의 이 mtime 이 앱의 일이 남긴 것이면, 그 일이 무엇이었는가.
 ///
-/// 조건은 둘이고 둘 다 필요하다: 앱이 그 파일에 마지막으로 쓴 mtime과 워처가 보고한
-/// mtime이 같을 것, 그리고 그 기록이 `APP_WRITE_TTL` 안일 것. 앞의 조건만으로는 mtime을
-/// **복원하는** 외부 쓰기를 막지 못한다(`APP_WRITE_TTL` 주석 참조). 남이 평범하게 쓰면
-/// mtime이 앞으로 움직이므로 즉시 일치가 깨진다 — 외부 편집을 화면에 반영하는 경로는
-/// 그대로 산다.
+/// 조건은 둘이고 둘 다 필요하다: 기록의 mtime과 워처가 읽은 mtime이 같을 것, 그리고 그 기록이
+/// `APP_WRITE_TTL` 안일 것. 앞의 조건만으로는 mtime을 **복원하는** 외부 쓰기를 막지 못한다
+/// (`APP_WRITE_TTL` 주석 참조). 남이 평범하게 쓰면 mtime이 앞으로 움직이므로 즉시 일치가 깨진다 —
+/// 외부 편집을 화면에 반영하는 경로는 그대로 산다. 둘 이상 맞으면 **나중에 기록된 것**이 답이다 — 그
+/// mtime 을 마지막으로 남긴 앱의 일이다(대소문자만 바꾸는 이동은 그 파일의 앞선 저장과 같은 mtime 을
+/// 지닌다).
+///
+/// 열쇠는 둘을 본다: rename 전의 예약이 남는 `entry_key` 와, rename 뒤 · 제자리 쓰기 뒤의 기록이 남는
+/// `app_write_key`.
 ///
 /// 항목을 **소비하지 않는다**(peek). FSEvents는 한 번의 쓰기에 여러 이벤트를 올릴 수
 /// 있어서, 첫 이벤트가 항목을 가져가 버리면 뒤따르는 같은 쓰기의 이벤트가 외부 변경으로
 /// 둔갑한다. 이 자리는 워처 스레드가 이벤트마다 도는 뜨거운 경로라 읽기만 하고, 만료된
-/// 기록을 치우는 일은 `note_app_write`가 맡는다.
+/// 기록을 치우는 일은 `record`가 맡는다.
 ///
-/// `mtime == 0`(워처가 metadata를 못 읽음)은 언제나 거짓이다 — 0을 일치로 읽으면
-/// metadata를 못 읽는 모든 이벤트가 앱의 쓰기로 둔갑한다.
-pub fn is_app_write(path: &Path, mtime: u64) -> bool {
+/// `mtime == 0`(워처가 metadata를 못 읽음)은 언제나 기록 없음이다 — 0을 일치로 읽으면
+/// metadata를 못 읽는 모든 이벤트가 앱의 일로 둔갑한다.
+fn record_of(path: &Path, mtime: u64) -> Option<AppWriteKind> {
     if mtime == 0 {
-        return false;
+        return None;
     }
-    app_writes()
-        .lock()
-        .ok()
-        .and_then(|m| {
-            m.get(&app_write_key(path))
-                .map(|w| w.mtime == mtime && w.at.elapsed() <= APP_WRITE_TTL)
-        })
-        .unwrap_or(false)
+    let keys = [entry_key(path), app_write_key(path)];
+    let map = app_writes().lock().ok()?;
+    keys.iter()
+        .filter_map(|key| map.get(key))
+        .flatten()
+        .filter(|w| w.mtime == mtime && w.at.elapsed() <= APP_WRITE_TTL)
+        .max_by_key(|w| w.at)
+        .map(|w| w.kind)
 }
 
-fn note_app_write(path: &Path) {
-    let mtime = mtime_ms(path);
+#[cfg(test)]
+fn is_app_write(path: &Path, mtime: u64) -> bool {
+    record_of(path, mtime) == Some(AppWriteKind::Wrote)
+}
+
+/// 기록을 하나 넣고 그 번호를 돌려준다. `mtime == 0` 은 넣지 않는다(`record_of` 가 그 값을 늘 기록
+/// 없음으로 읽는다).
+fn record(key: String, kind: AppWriteKind, mtime: u64) -> Option<u64> {
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if mtime == 0 {
-        return;
+        return None;
     }
-    if let Ok(mut map) = app_writes().lock() {
-        // 만료된 기록은 여기서 쓸어낸다. 이 청소가 없으면 맵은 앱이 쓴 **서로 다른 파일
-        // 수**만큼 영구히 자란다 — 이제 상한은 "최근 1분 안에 쓴 파일 수"다.
-        map.retain(|_, w| w.at.elapsed() <= APP_WRITE_TTL);
-        map.insert(
-            app_write_key(path),
-            AppWrite {
-                at: std::time::Instant::now(),
-                mtime,
-            },
-        );
+    let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut map = app_writes().lock().ok()?;
+    // 만료된 기록은 여기서 쓸어낸다. 이 청소가 없으면 맵은 앱이 쓴 **서로 다른 파일
+    // 수**만큼 영구히 자란다 — 이제 상한은 "최근 1분 안의 쓰기 · 이동 수"다.
+    map.retain(|_, ws| {
+        ws.retain(|w| w.at.elapsed() <= APP_WRITE_TTL);
+        !ws.is_empty()
+    });
+    map.entry(key).or_default().push(AppWrite {
+        at: std::time::Instant::now(),
+        mtime,
+        kind,
+        id,
+    });
+    Some(id)
+}
+
+/// 제자리에 쓴 뒤의 기록 — 파일이 이미 있으므로 경로 전체를 정규화한 열쇠(`app_write_key`)다.
+fn note_app_write(path: &Path) {
+    record(app_write_key(path), AppWriteKind::Wrote, mtime_ms(path));
+}
+
+/// §313 rename **전에** 남기는 기록. 워처는 rename 을 그것을 한 호출이 돌아오기 전에 들을 수 있어서,
+/// rename 뒤에 남기면 그 사이에 처리된 이벤트가 앱의 일을 남의 변경으로 읽는다. `keep` 하지 않고
+/// 버려지면 — rename 이 실패해 `?` 로 돌아가면 — 기록을 거둔다: 일어나지 않은 rename 의 mtime 을 1분
+/// 동안 주장하지 않게. future 가 rename 을 기다리는 도중 버려져도 거둔다 — 그때는 rename 이 끝났을 수
+/// 있어, 그 쓰기의 메아리가 바깥 변경으로 들린다.
+struct Reservation {
+    key: String,
+    id: u64,
+    kept: bool,
+}
+
+impl Reservation {
+    fn keep(mut self) {
+        self.kept = true;
     }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        if let Ok(mut map) = app_writes().lock() {
+            if let Some(ws) = map.get_mut(&self.key) {
+                ws.retain(|w| w.id != self.id);
+                if ws.is_empty() {
+                    map.remove(&self.key);
+                }
+            }
+        }
+    }
+}
+
+/// `path` 에 곧 놓일 rename 의 예약. 열쇠는 `entry_key` 다 — 그 경로에 아직 파일이 없을 수 있다.
+fn reserve(path: &Path, kind: AppWriteKind, mtime: u64) -> Option<Reservation> {
+    let key = entry_key(path);
+    let id = record(key.clone(), kind, mtime)?;
+    Some(Reservation {
+        key,
+        id,
+        kept: false,
+    })
+}
+
+/// 파일이 없어도 쓸 수 있는 열쇠 — 폴더를 정규화하고 이름은 적힌 그대로 붙인다. 아직 없는 파일에는
+/// `canonicalize` 가 실패하므로 `app_write_key` 를 쓸 수 없다. 폴더의 심볼릭 링크(`/tmp` →
+/// `/private/tmp`)는 접혀, 프런트가 준 경로와 워처가 준 경로가 같은 열쇠가 된다. 이름의 표기는 접지
+/// 않는다 — 대소문자를 접는 볼륨이 있던 이름을 지키면(`note.md` 를 써도 `Note.md` 가 남는다, APFS
+/// 실측) rename 뒤의 `app_write_key` 기록이 그 이름을 맞춘다.
+fn entry_key(path: &Path) -> String {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return path.to_string_lossy().into_owned();
+    };
+    std::fs::canonicalize(dir)
+        .map(|dir| dir.join(name).to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
 }
 
 /// 쓰는 쪽은 프론트엔드가 준 경로를, 워처는 FSEvents가 준 경로를 들고 온다. macOS에서
@@ -411,12 +553,26 @@ async fn list_dir_inner(
 
 /// 파일 이름 변경 / 이동
 pub async fn rename_file(from: &str, to: &str) -> Result<(), FsError> {
-    if !Path::new(from).exists() {
+    let (source, target) = (Path::new(from), Path::new(to));
+    if !source.exists() {
         return Err(FsError::NotFound(from.to_string()));
     }
+    // §3.6 이동은 같은 글이 새 이름으로 간 것이다. 워처는 그것을 임시 파일을 rename 하는 저장과 같은
+    // `Modify(Name)` 으로 듣고, 이 기록이 둘을 가른다(`heard_for`). `write_file` 처럼 rename 전에 남긴다.
+    let mtime = mtime_ms(source);
+    let reservation = reserve(target, AppWriteKind::Moved, mtime);
     tokio::fs::rename(from, to)
         .await
-        .map_err(FsError::ReadError)
+        .map_err(FsError::ReadError)?;
+    if let Some(reservation) = reservation {
+        reservation.keep();
+    }
+    // 있던 파일을 대소문자만 다른 이름으로 덮으면 볼륨이 있던 이름을 지킨다 — 그 이름으로도.
+    let key = app_write_key(target);
+    if key != entry_key(target) {
+        record(key, AppWriteKind::Moved, mtime);
+    }
+    Ok(())
 }
 
 /// 디렉토리 생성 (중간 디렉토리 포함)
@@ -870,55 +1026,96 @@ pub fn start_watching(
                     continue;
                 }
 
-                match event.kind {
-                    EventKind::Create(_) => {
-                        let is_dir = event_path.is_dir();
-                        let _ = app_handle.emit(
+                for heard in heard_for(&event.kind, event_path) {
+                    let _ = match heard {
+                        Heard::Created { is_dir } => app_handle.emit(
                             "file:created",
                             serde_json::json!({ "path": path_str, "isDir": is_dir }),
-                        );
-                    }
-                    // Rename: macOS FSEvents reports atomic-write rename
-                    // and external moves as Modify(Name), not Create/Remove
-                    EventKind::Modify(ModifyKind::Name(_)) => {
-                        if event_path.exists() {
-                            let is_dir = event_path.is_dir();
-                            let _ = app_handle.emit(
-                                "file:created",
-                                serde_json::json!({ "path": path_str, "isDir": is_dir }),
-                            );
-                        } else {
-                            let _ = app_handle
-                                .emit("file:deleted", serde_json::json!({ "path": path_str }));
+                        ),
+                        Heard::Deleted => {
+                            app_handle.emit("file:deleted", serde_json::json!({ "path": path_str }))
                         }
-                    }
-                    EventKind::Modify(_) => {
-                        // §Phase2: include mtime so frontend can detect external changes
-                        let mtime = mtime_ms(event_path);
-                        // §313 앱 자신의 쓰기인지 여기서 답한다. 프론트엔드는 이 값으로
-                        // "외부 변경"과 "우리가 방금 한 일"을 가른다 — 토스트를 띄울지,
-                        // 실행 취소 스택을 버릴지가 여기서 갈린다.
-                        let origin = if is_app_write(event_path, mtime) {
-                            "app"
-                        } else {
-                            "external"
-                        };
-                        let _ = app_handle.emit(
+                        Heard::Changed { mtime, origin } => app_handle.emit(
                             "file:changed",
-                            serde_json::json!({ "path": path_str, "mtime": mtime, "origin": origin }),
-                        );
-                    }
-                    EventKind::Remove(_) => {
-                        let _ = app_handle
-                            .emit("file:deleted", serde_json::json!({ "path": path_str }));
-                    }
-                    _ => {}
+                            serde_json::json!({
+                                "path": path_str,
+                                "mtime": mtime,
+                                "origin": origin.as_str(),
+                            }),
+                        ),
+                    };
                 }
             }
         }
     });
 
     Ok(watcher)
+}
+
+/// What the frontend hears about one path of one watcher event.
+#[derive(Debug, PartialEq, Eq)]
+enum Heard {
+    Created { is_dir: bool },
+    Deleted,
+    Changed { mtime: u64, origin: Origin },
+}
+
+/// §313 Who made a content change — `file:changed`'s `origin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    App,
+    External,
+}
+
+impl Origin {
+    fn as_str(self) -> &'static str {
+        match self {
+            Origin::App => "app",
+            Origin::External => "external",
+        }
+    }
+}
+
+fn heard_for(kind: &EventKind, path: &Path) -> Vec<Heard> {
+    match kind {
+        EventKind::Create(_) => vec![Heard::Created {
+            is_dir: path.is_dir(),
+        }],
+        // §3.6 rename. 그 이름에 이제 파일이 있으면 그 파일의 글이 바뀐 것일 수 있다 — 임시 파일을 대상
+        // 위로 rename 하는 저장(앱의 `write_file`, `sed -i`, Python `os.replace`)은 macOS 에서 대상에
+        // `Modify(Name)` 만 내고 `Modify(Data)` 는 내지 않는다. 몇 초 안에 제자리 쓰기가 있었던 파일만
+        // 그 쓰기의 플래그가 남아 `Modify(Data)` 가 함께 온다(2026-11-29 실측, #1031). 생긴 것으로만
+        // 알리면 그 파일을 연 탭은 듣지 못하고 다음 자동 저장이 바깥 글을 덮는다. 앱의 이동만은 글이
+        // 그대로라 빼고(`content_change`), 탭은 프런트가 직접 옮긴다.
+        EventKind::Modify(ModifyKind::Name(_)) => {
+            if !path.exists() {
+                return vec![Heard::Deleted];
+            }
+            if path.is_dir() {
+                return vec![Heard::Created { is_dir: true }];
+            }
+            let mut heard = vec![Heard::Created { is_dir: false }];
+            heard.extend(content_change(path));
+            heard
+        }
+        EventKind::Modify(_) => content_change(path).into_iter().collect(),
+        EventKind::Remove(_) => vec![Heard::Deleted],
+        _ => vec![],
+    }
+}
+
+/// §313 그 파일의 글이 바뀐 것을 누가 했는가. 프론트엔드는 `origin` 으로 "외부 변경"과 "우리가 방금
+/// 한 일"을 가른다 — 토스트를 띄울지, 실행 취소 스택을 버릴지가 여기서 갈린다. 앱이 옮긴 파일은
+/// 바뀐 것이 없다 — 앞선 쓰기의 플래그가 남아 `Modify(Data)` 가 함께 와도 그렇다.
+fn content_change(path: &Path) -> Option<Heard> {
+    // §Phase2: include mtime so frontend can detect external changes
+    let mtime = mtime_ms(path);
+    let origin = match record_of(path, mtime) {
+        Some(AppWriteKind::Moved) => return None,
+        Some(AppWriteKind::Wrote) => Origin::App,
+        None => Origin::External,
+    };
+    Some(Heard::Changed { mtime, origin })
 }
 
 #[cfg(test)]
@@ -1704,41 +1901,300 @@ mod app_write_tests {
         assert!(!is_app_write(&p, 0));
     }
 
+    /// 앱을 거쳐 mtime 이 바뀔 때까지 다시 쓴다 — `foreign_write_until_mtime_changes` 의 앱 쪽 짝.
+    async fn app_write_until_mtime_changes(path: &Path, content: &str, was: u64) -> u64 {
+        for _ in 0..120 {
+            write_file(path.to_str().unwrap(), content).await.unwrap();
+            let now = mtime_ms(path);
+            if now != was {
+                return now;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("mtime이 바뀌지 않았다 — 파일시스템 해상도를 확인할 것");
+    }
+
+    /// 창 안의 기록은 모두 믿는다 — 가장 최근 것만이 아니다.
+    ///
+    /// 기록은 rename **전에** 들어가고(`write_file`), 워처는 이벤트를 처리하는 때 디스크의 mtime 을
+    /// 읽는다. 그래서 앞 쓰기의 이벤트를, 다음 쓰기가 기록을 남겼지만 아직 rename 하지 않은 사이에
+    /// 처리할 수 있다 — 그때 디스크는 앞 쓰기의 mtime 이다. 경로마다 한 칸이면 다음 쓰기의 기록이
+    /// 그 칸을 덮어 앞 쓰기의 이벤트가 외부 변경이 된다. 지나간 값을 복원하는 남의 쓰기를 막는 것은
+    /// 창이다(`an_external_write_that_restores_our_mtime_is_not_the_apps_own`).
     #[tokio::test]
-    async fn only_the_most_recent_app_write_matches() {
+    async fn every_app_write_inside_the_window_still_matches() {
         let d = TempDir::new().unwrap();
         let p = d.path().join("note.md");
         write_file(p.to_str().unwrap(), "첫 번째\n").await.unwrap();
         let first = mtime_ms(&p);
-
-        for _ in 0..120 {
-            write_file(p.to_str().unwrap(), "두 번째\n").await.unwrap();
-            if mtime_ms(&p) != first {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let second = mtime_ms(&p);
-        assert_ne!(first, second, "mtime이 바뀌지 않았다");
+        let second = app_write_until_mtime_changes(&p, "두 번째\n", first).await;
 
         assert!(is_app_write(&p, second));
         assert!(
-            !is_app_write(&p, first),
-            "지나간 쓰기의 mtime은 더 이상 일치하지 않아야 한다"
+            is_app_write(&p, first),
+            "창 안의 앞 쓰기도 앱의 것이어야 한다 — 뒤 쓰기가 기록을 덮으면 앞 쓰기의 늦은 \
+             이벤트가 외부 변경이 된다"
         );
     }
 
-    /// 기록을 실제로 기다리지 않고 창 밖(또는 창 안의 특정 지점)으로 밀어 놓는다.
-    /// 프로덕션이 쓰는 바로 그 맵을 건드리므로, 기록의 모양이 바뀌면 여기도 같이 깨진다.
+    /// 기록을 실제로 기다리지 않고 창 밖(또는 창 안의 특정 지점)으로 밀어 놓는다 — 그 경로의
+    /// 기록 전부를. 프로덕션이 쓰는 바로 그 맵을 건드리므로, 기록의 모양이 바뀌면 여기도 같이 깨진다.
+    ///
+    /// 잠금을 놓은 뒤에 실패한다 — 잠금을 쥔 채 패닉하면 맵이 오염되어, 같은 시험 바이너리의 다른 시험이
+    /// 엉뚱한 자리에서 줄줄이 실패한다.
     fn rewind_record(path: &Path, by: std::time::Duration) {
-        let mut map = app_writes().lock().unwrap();
-        let entry = map
+        let rewound = app_writes()
+            .lock()
+            .unwrap()
             .get_mut(&app_write_key(path))
-            .expect("방금 쓴 파일의 기록이 있어야 한다");
-        entry.at = entry
-            .at
-            .checked_sub(by)
-            .expect("Instant를 되감을 수 없다 — 부팅 직후인가?");
+            .map(|entries| {
+                entries
+                    .iter_mut()
+                    .all(|entry| match entry.at.checked_sub(by) {
+                        Some(at) => {
+                            entry.at = at;
+                            true
+                        }
+                        None => false,
+                    })
+            });
+        match rewound {
+            Some(true) => {}
+            Some(false) => panic!("Instant를 되감을 수 없다 — 부팅 직후인가?"),
+            None => panic!("방금 쓴 파일의 기록이 있어야 한다"),
+        }
+    }
+
+    /// 이 경로의 열쇠 아래 기록이 하나라도 있는가 — 실패한 쓰기 · 이동이 기록을 남기지 않았음을 본다.
+    fn any_record_under(path: &Path) -> bool {
+        app_writes().lock().unwrap().contains_key(&entry_key(path))
+    }
+
+    // ── #1031 기록은 rename 전에 남고, 이동은 쓰기와 따로 기록된다 ──
+
+    /// 워처는 rename 을 그것을 한 호출이 돌아오기 **전에** 들을 수 있다. 그래서 `write_file` 은 기록을
+    /// rename 전에 — 아직 그 경로에 파일이 없을 수도 있을 때 — 남긴다. 그 열쇠가 rename 이 놓은 파일을
+    /// 워처가 찾는 열쇠와 같아야 한다.
+    #[tokio::test]
+    async fn a_reservation_made_before_the_rename_vouches_for_the_file_it_puts_there() {
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("new.md");
+        let tmp = d.path().join("new.md.x.tmp");
+        std::fs::write(&tmp, "앱이 쓴 글\n").unwrap();
+        let mtime = mtime_ms(&tmp);
+
+        let reservation = reserve(&p, AppWriteKind::Wrote, mtime);
+        assert_eq!(
+            record_of(&p, mtime),
+            Some(AppWriteKind::Wrote),
+            "rename 전 — 워처가 rename 을 먼저 들어도 앱의 쓰기로 읽혀야 한다"
+        );
+        std::fs::rename(&tmp, &p).unwrap();
+        if let Some(r) = reservation {
+            r.keep();
+        }
+
+        assert_eq!(
+            mtime_ms(&p),
+            mtime,
+            "이 시험의 전제 — rename 은 mtime 을 지닌다"
+        );
+        assert_eq!(record_of(&p, mtime), Some(AppWriteKind::Wrote));
+    }
+
+    /// 약속한 rename 이 일어나지 않으면 기록도 거둔다 — 남으면 1분 동안 그 mtime 에 대한 거짓 주장이다.
+    /// 긍정 짝은 바로 위 시험이다(같은 예약이 `keep` 되면 남는다).
+    #[tokio::test]
+    async fn a_dropped_reservation_is_withdrawn() {
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("new.md");
+        let tmp = d.path().join("new.md.x.tmp");
+        std::fs::write(&tmp, "앱이 쓴 글\n").unwrap();
+        let mtime = mtime_ms(&tmp);
+
+        drop(reserve(&p, AppWriteKind::Wrote, mtime));
+
+        assert_eq!(record_of(&p, mtime), None);
+        assert!(!any_record_under(&p), "거둔 뒤 빈 칸도 남지 않는다");
+    }
+
+    /// `write_file` 의 rename 이 실패하면 예약이 남지 않는다. 디렉터리 위로는 파일을 rename 할 수
+    /// 없다(POSIX `rename(2)` 의 `EISDIR` — Windows 는 확인하지 않아 unix 에서만 돈다).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_save_leaves_no_record() {
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("taken");
+        std::fs::create_dir(&p).unwrap();
+        std::fs::write(p.join("child.md"), "x\n").unwrap();
+
+        assert!(write_file(p.to_str().unwrap(), "글\n").await.is_err());
+
+        assert!(
+            !any_record_under(&p),
+            "rename 하지 못한 쓰기의 예약이 남았다"
+        );
+    }
+
+    /// 이동은 같은 글이 새 이름으로 간 것이다. 워처는 그것을 임시 파일을 rename 하는 저장과 같은
+    /// `Modify(Name)` 으로 듣는다 — 기록이 둘을 가른다.
+    #[tokio::test]
+    async fn an_app_move_is_recorded_as_a_move() {
+        let d = TempDir::new().unwrap();
+        let from = d.path().join("a.md");
+        let to = d.path().join("b.md");
+        std::fs::write(&from, "옮길 글\n").unwrap();
+
+        rename_file(from.to_str().unwrap(), to.to_str().unwrap())
+            .await
+            .unwrap();
+
+        assert_eq!(record_of(&to, mtime_ms(&to)), Some(AppWriteKind::Moved));
+    }
+
+    /// `write_file` 의 기록은 rename 전에 있다 — 준비한 쓰기가 착지하기 전에 워처가 대상을 읽어도
+    /// 앱의 쓰기다. 착지한 뒤에 처음 남기면 그 사이에 처리된 이벤트가 앱의 저장을 남의 변경으로 읽는다.
+    #[tokio::test]
+    async fn a_staged_write_is_the_apps_own_before_it_lands() {
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("note.md");
+
+        let staged = StagedWrite::stage(p.to_str().unwrap(), "앱이 쓴 글\n")
+            .await
+            .unwrap();
+        let mtime = staged.tmp_mtime;
+        assert!(!p.exists(), "이 시험의 전제 — 아직 착지하지 않았다");
+        assert_eq!(record_of(&p, mtime), Some(AppWriteKind::Wrote));
+
+        staged.land().await.unwrap();
+        assert_eq!(record_of(&p, mtime_ms(&p)), Some(AppWriteKind::Wrote));
+    }
+
+    /// `dir` 안에서 `folded` 와 ASCII 대소문자만 다른 항목 — 볼륨이 지킨 이름을 읽는다. 그런 항목이
+    /// **하나**일 때만 돌려준다. 대소문자를 가리는 볼륨에서는 덮였어야 할 이름과 새 이름이 둘 다 남고, 첫
+    /// 일치를 고르면 `read_dir` 순서에 따라 손대지 않은 옛 파일을 고른다(Linux CI 와 대소문자를 가리는 APFS
+    /// 이미지에서 실패, #1031).
+    fn stored_name_of(dir: &Path, folded: &str) -> Option<PathBuf> {
+        let mut matching = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(folded))
+            });
+        let only = matching.next()?;
+        matching.next().is_none().then_some(only)
+    }
+
+    /// 대소문자를 접고 있던 이름을 지키는 볼륨에서 `note.md` 로 `Note.md` 를 덮어쓰면 `Note.md` 가
+    /// 남고(APFS 실측), 워처는 그 이름으로 온다. 볼륨이 그럴 때만 단언한다 — 대소문자를 가리는
+    /// 볼륨에서는 `note.md` 가 따로 생겨 단언할 것이 없다. 아래 이동 시험도 같다.
+    #[tokio::test]
+    async fn a_write_under_another_case_is_the_apps_own_under_the_kept_name() {
+        let d = TempDir::new().unwrap();
+        std::fs::write(d.path().join("Note.md"), "원래 글\n").unwrap();
+
+        write_file(d.path().join("note.md").to_str().unwrap(), "앱이 쓴 글\n")
+            .await
+            .unwrap();
+
+        let kept = stored_name_of(d.path(), "note.md");
+        if let Some(kept) = kept.filter(|k| k.file_name().unwrap() == "Note.md") {
+            assert_eq!(record_of(&kept, mtime_ms(&kept)), Some(AppWriteKind::Wrote));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_move_onto_another_case_is_a_move_under_the_kept_name() {
+        let d = TempDir::new().unwrap();
+        let from = d.path().join("a.md");
+        std::fs::write(d.path().join("Note.md"), "덮일 글\n").unwrap();
+        std::fs::write(&from, "옮길 글\n").unwrap();
+
+        rename_file(
+            from.to_str().unwrap(),
+            d.path().join("NOTE.md").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+
+        let kept = stored_name_of(d.path(), "note.md");
+        if let Some(kept) = kept.filter(|k| k.file_name().unwrap() == "Note.md") {
+            assert_eq!(record_of(&kept, mtime_ms(&kept)), Some(AppWriteKind::Moved));
+        }
+    }
+
+    /// 앱이 옮긴 파일에 곧바로 쓰면(파일 rename 이 그 노트 자신의 링크를 고쳐 쓴다 — `rename/passes.rs`)
+    /// 두 기록이 함께 있다. 이동의 이벤트를 쓰기가 rename 하기 전에 처리하든 뒤에 처리하든 앱의 것이다.
+    ///
+    /// 옮길 파일의 mtime 을 과거로 돌려 둔다. 갓 쓴 파일을 옮기고 곧바로 쓰면 그 쓰기가 같은 밀리초에 떨어질
+    /// 수 있고, 그러면 쓰기의 기록이 이동과 같은 mtime 을 지녀 더 최근인 "씀" 이 이긴다(Linux CI 에서 실패,
+    /// #1031). 그 판정은 옳다 — 그 mtime 의 글은 앱이 쓴 것이다. 이 시험이 보는 것은 두 기록이 함께 남는가다.
+    #[tokio::test]
+    async fn a_write_after_a_move_keeps_both_records() {
+        let d = TempDir::new().unwrap();
+        let from = d.path().join("a.md");
+        let to = d.path().join("b.md");
+        std::fs::write(&from, "옮길 글\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&from)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(10))
+            .unwrap();
+        rename_file(from.to_str().unwrap(), to.to_str().unwrap())
+            .await
+            .unwrap();
+        let moved = mtime_ms(&to);
+
+        let wrote = app_write_until_mtime_changes(&to, "링크를 고친 글\n", moved).await;
+
+        assert_eq!(record_of(&to, moved), Some(AppWriteKind::Moved));
+        assert_eq!(record_of(&to, wrote), Some(AppWriteKind::Wrote));
+    }
+
+    /// 실패한 이동은 기록을 남기지 않는다 — 두 이름 어디에도. 디렉터리 위로는 파일을 rename 할 수
+    /// 없다(POSIX `rename(2)` 의 `EISDIR`, unix 에서만 돈다).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_move_leaves_no_record() {
+        let d = TempDir::new().unwrap();
+        let from = d.path().join("a.md");
+        let to = d.path().join("taken");
+        std::fs::write(&from, "옮길 글\n").unwrap();
+        std::fs::create_dir(&to).unwrap();
+        std::fs::write(to.join("child.md"), "x\n").unwrap();
+
+        assert!(rename_file(from.to_str().unwrap(), to.to_str().unwrap())
+            .await
+            .is_err());
+
+        assert!(!any_record_under(&to));
+        assert!(!any_record_under(&from));
+    }
+
+    /// 쓰는 쪽은 프런트가 준 경로를, 워처는 FSEvents 가 준 정규 경로를 들고 온다(`/tmp` →
+    /// `/private/tmp`). rename 전의 기록은 아직 없는 파일의 것이라 경로 전체를 정규화할 수 없다 —
+    /// 폴더를 정규화해 둘을 같은 열쇠로 접어야 한다.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_reservation_through_a_symlinked_folder_is_found_under_the_real_one() {
+        let d = TempDir::new().unwrap();
+        let real = d.path().join("real");
+        let link = d.path().join("link");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let tmp = real.join("new.md.x.tmp");
+        std::fs::write(&tmp, "앱이 쓴 글\n").unwrap();
+        let mtime = mtime_ms(&tmp);
+
+        let _reservation = reserve(&link.join("new.md"), AppWriteKind::Wrote, mtime);
+
+        assert_eq!(
+            record_of(&real.join("new.md"), mtime),
+            Some(AppWriteKind::Wrote)
+        );
     }
 
     /// §313 mtime을 **복원하는** 외부 쓰기가 앱 자신의 쓰기로 둔갑하면 안 된다.
@@ -1861,6 +2317,173 @@ mod app_write_tests {
         assert!(
             !is_app_write(&b, mtime_ms(&a)),
             "판정은 경로별이어야 한다 — 한 파일의 쓰기가 다른 파일까지 덮으면 안 된다"
+        );
+    }
+}
+
+/// #1031 워처 이벤트 하나가 프런트에 무엇으로 들리는가.
+#[cfg(test)]
+mod heard_tests {
+    use super::*;
+    use notify::event::{DataChange, RenameMode};
+    use tempfile::TempDir;
+
+    fn renamed() -> EventKind {
+        EventKind::Modify(ModifyKind::Name(RenameMode::Any))
+    }
+
+    /// `sed -i` · Python `os.replace` · `perl -pi` · `mv` 는 임시 파일을 대상 위로 rename 해서 저장한다.
+    /// macOS 에서 그 저장은 대상에 `Modify(Name)` 만 낸다(2026-11-29 실측). 그것을 `file:created` 로만
+    /// 알리면 열린 탭은 듣지 못하고, 다음 자동 저장이 바깥 글을 덮는다.
+    #[test]
+    fn a_rename_onto_a_file_is_heard_as_a_change_to_it() {
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("note.md");
+        let tmp = d.path().join("note.md.sed");
+        std::fs::write(&p, "원래 글\n").unwrap();
+        std::fs::write(&tmp, "바깥 도구가 쓴 글\n").unwrap();
+        std::fs::rename(&tmp, &p).unwrap();
+
+        assert_eq!(
+            heard_for(&renamed(), &p),
+            vec![
+                Heard::Created { is_dir: false },
+                Heard::Changed {
+                    mtime: mtime_ms(&p),
+                    origin: Origin::External,
+                },
+            ]
+        );
+    }
+
+    /// 앱 자신의 저장도 같은 rename 이라 같이 들린다 — 앱의 것으로 표시되어.
+    #[tokio::test]
+    async fn the_apps_own_save_is_heard_as_its_own_change() {
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("note.md");
+        write_file(p.to_str().unwrap(), "앱이 쓴 글\n")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            heard_for(&renamed(), &p),
+            vec![
+                Heard::Created { is_dir: false },
+                Heard::Changed {
+                    mtime: mtime_ms(&p),
+                    origin: Origin::App,
+                },
+            ]
+        );
+    }
+
+    /// 앱이 옮긴 파일은 글이 바뀌지 않았다 — 생긴 것으로만 들린다. 탭은 프런트가 직접 옮긴다.
+    /// 앞선 쓰기의 플래그가 남아 함께 오는 `Modify(Data)` 도 내용 변경이 아니다.
+    #[tokio::test]
+    async fn an_app_move_is_heard_only_as_a_creation() {
+        let d = TempDir::new().unwrap();
+        let from = d.path().join("a.md");
+        let to = d.path().join("b.md");
+        std::fs::write(&from, "옮길 글\n").unwrap();
+        rename_file(from.to_str().unwrap(), to.to_str().unwrap())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            heard_for(&renamed(), &to),
+            vec![Heard::Created { is_dir: false }]
+        );
+        assert_eq!(
+            heard_for(
+                &EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+                &to
+            ),
+            vec![]
+        );
+    }
+
+    /// 대소문자만 바꾸는 이동(`Note.md` → `note.md`). 대소문자를 접는 볼륨에서는 옛 표기가 옮긴 파일로
+    /// 풀린다(APFS 기본 설정 실측) — 그 표기로 온 이벤트도 내용 변경이 아니다. 대소문자를 가리는
+    /// 볼륨에서는 옛 이름이 사라진다.
+    #[tokio::test]
+    async fn a_case_only_move_is_not_heard_as_a_change_under_the_old_name() {
+        let d = TempDir::new().unwrap();
+        let from = d.path().join("Note.md");
+        let to = d.path().join("note.md");
+        std::fs::write(&from, "옮길 글\n").unwrap();
+        rename_file(from.to_str().unwrap(), to.to_str().unwrap())
+            .await
+            .unwrap();
+
+        let expected = if from.exists() {
+            vec![Heard::Created { is_dir: false }]
+        } else {
+            vec![Heard::Deleted]
+        };
+        assert_eq!(heard_for(&renamed(), &from), expected);
+    }
+
+    /// 위와 같되 그 파일을 앱이 방금 저장했다 — 옛 표기의 열쇠에는 그 저장의 기록이, 새 표기에는 이동의
+    /// 기록이 같은 mtime 으로 있다. 나중에 남은 이동이 답이다(`record_of`).
+    #[tokio::test]
+    async fn a_case_only_move_right_after_a_save_is_still_a_move() {
+        let d = TempDir::new().unwrap();
+        let from = d.path().join("Note.md");
+        let to = d.path().join("note.md");
+        write_file(from.to_str().unwrap(), "앱이 쓴 글\n")
+            .await
+            .unwrap();
+        rename_file(from.to_str().unwrap(), to.to_str().unwrap())
+            .await
+            .unwrap();
+
+        let expected = if from.exists() {
+            vec![Heard::Created { is_dir: false }]
+        } else {
+            vec![Heard::Deleted]
+        };
+        assert_eq!(heard_for(&renamed(), &from), expected);
+    }
+
+    #[test]
+    fn a_renamed_folder_is_heard_only_as_a_creation() {
+        let d = TempDir::new().unwrap();
+        let dir = d.path().join("notes");
+        std::fs::create_dir(&dir).unwrap();
+
+        assert_eq!(
+            heard_for(&renamed(), &dir),
+            vec![Heard::Created { is_dir: true }]
+        );
+    }
+
+    /// rename 의 옛 이름 — 그 자리에 이제 아무것도 없다.
+    #[test]
+    fn a_name_gone_after_the_rename_is_heard_as_deleted() {
+        let d = TempDir::new().unwrap();
+
+        assert_eq!(
+            heard_for(&renamed(), &d.path().join("gone.md")),
+            vec![Heard::Deleted]
+        );
+    }
+
+    /// 제자리 쓰기(`>>` · vim 기본 설정)는 이미 `file:changed` 였다 — 그대로다.
+    #[test]
+    fn an_in_place_write_is_heard_as_a_change() {
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("note.md");
+        std::fs::write(&p, "제자리에 쓴 글\n").unwrap();
+
+        assert_eq!(
+            heard_for(
+                &EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+                &p
+            ),
+            vec![Heard::Changed {
+                mtime: mtime_ms(&p),
+                origin: Origin::External,
+            }]
         );
     }
 }

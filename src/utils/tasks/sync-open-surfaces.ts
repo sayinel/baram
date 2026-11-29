@@ -181,9 +181,12 @@ function spliceMatchingLine(
  * the disk, but only if none of them holds unsaved work. A dirty or
  * source-edited tab is left entirely alone — document, buffer and `openFiles`
  * snapshot (the close guard writes THAT for a background tab) — and the caller
- * tells the user: the rename was the app's own write, so the watcher stays
- * quiet and nothing else will bring that tab in line; its links show the old
- * name until it is reloaded. Clean surfaces: the editor that actually holds
+ * tells the user. §3.6 The watcher's echo of the rewrite asks about such a tab
+ * in the conflict modal (`use-file-watcher.ts`, #1031), and until that is
+ * answered the tab's auto-saves wait (`shouldDeferSave`) — unless one ran before
+ * the echo was judged: that save writes the old name back, and the echo, no newer
+ * than it, is dropped. Until then its links show the old name. Clean
+ * surfaces: the editor that actually holds
  * the tab — the keep-alive editor, or the shared one while the tab is
  * installed in it — is patched in place; a clean source-mode buffer takes the
  * text; a clean background tab is flagged to reload.

@@ -177,9 +177,11 @@ export async function triggerAutoReload(
     return;
   }
 
-  // §312 ‼️ 캐시를 덮기 **전에** 잡는다. 이 값이 "버퍼가 갈라졌는가"의 유일한 기준선인데,
-  // setFileContent가 먼저 돌면 그 자리에 이미 새 내용이 들어와 모든 버퍼가 갈라져 보인다.
+  // §312 ‼️ 캐시를 덮기 **전에** 잡는다. 이 값과 아래 디스크 글 기록이 "버퍼가 갈라졌는가"의
+  // 기준선인데, setFileContent가 먼저 돌면 그 자리에 이미 새 내용이 들어와 모든 버퍼가 갈라져 보인다.
+  // §3.6 디스크 글 기록도 바꾸기 전에 — 아래 `updateLastSaveMtime` 이 이 리로드의 글로 바꾼다.
   const cachedBefore = useFileStore.getState().openFiles.get(filePath);
+  const diskTextBefore = useFileStore.getState().diskTexts.get(filePath);
 
   // Update the in-memory content cache
   useFileStore.getState().setFileContent(filePath, freshContent);
@@ -191,7 +193,7 @@ export async function triggerAutoReload(
     : syncSourceBuffers(
         filePath,
         freshContent,
-        cachedBefore,
+        { cached: cachedBefore, disk: diskTextBefore },
         options.force ?? false,
       );
 
@@ -677,8 +679,14 @@ export function useFileOperations({
  * 조건이 `handleSave`의 읽기 조건과 **같아야** 한다 — 저장이 버퍼를 읽는 탭에서만
  * 버퍼를 갱신한다. 두 조건이 갈라지면 한쪽이 반드시 낡는다.
  *
- * ‼️ 그러나 **갈라진 버퍼는 건드리지 않는다.** 버퍼가 `cachedContent`(리로드 직전의
- * `openFiles`)와 다르면 그것은 아직 저장되지 않은 편집이다. 이것은 마지막 방어선이다 — 저장
+ * ‼️ 그러나 **갈라진 버퍼는 건드리지 않는다.** 버퍼가 `before` 의 두 글 — 리로드 직전의
+ * `openFiles` 와, 그 탭의 글이 이어받은 디스크 글(`diskTexts`) — 어느 쪽과도 다르면 그것은 아직
+ * 저장되지 않은 편집이다. 디스크 글과 같으면 저장 안 된 것이 없다: `openFiles` 만 앞서 간 것이다 —
+ * 쓰기가 끝나자마자 `openFiles` 를 새 글로 바꾸는 앱의 쓰기(PDF 하이라이트 짝 노트 · 블록 embed
+ * 동기화 · 검색 바꾸기)는 소스 버퍼를 따라 바꾸지 않고, 그 쓰기의 메아리가 이 리로드다(#1031).
+ * `openFiles` 하나만 보면 깨끗한 버퍼를 갈라진 것으로 읽어 옛 글로 남기고, 다음 저장이 그 쓰기를
+ * 지운다. 거꾸로 `diskTexts` 하나만 보면, 그런 쓰기 뒤 탭 전환이 `openFiles` 에서 채운 코드 파일의
+ * 버퍼(`use-tab-switching.ts`)를 갈라진 것으로 읽는다. 이것은 마지막 방어선이다 — 저장
  * 안 된 편집이 있는 탭은 force 없이 `triggerAutoReload` 를 부르는 두 입구(워처의 `file:changed`,
  * keep-alive 탭 복귀)가 `isTabUnsaved` 로 먼저 충돌 모달로 보내고, 읽기 뒤에 `triggerAutoReload` 가
  * 같은 판정을 다시 해 읽는 사이에 생긴 편집도 그리로 보낸다(§82, #789 D). 마크다운 소스
@@ -701,7 +709,7 @@ export function useFileOperations({
 function syncSourceBuffers(
   filePath: string,
   freshContent: string,
-  cachedContent: string | undefined,
+  before: { cached: string | undefined; disk: string | undefined },
   force: boolean,
 ): number {
   const {
@@ -719,10 +727,8 @@ function syncSourceBuffers(
   for (const tab of tabs) {
     if (tab.filePath !== filePath) continue;
     if (!alwaysSource && !sourceModeTabs.includes(tab.id)) continue;
-    if (
-      !force &&
-      sourceBufferAccess.getSourceBuffer(tab.id) !== cachedContent
-    ) {
+    const buffer = sourceBufferAccess.getSourceBuffer(tab.id);
+    if (!force && buffer !== before.cached && buffer !== before.disk) {
       kept += 1;
       continue;
     }
