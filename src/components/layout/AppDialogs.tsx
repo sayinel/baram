@@ -1,14 +1,17 @@
 // §4.2 App's dialog/overlay host — every lazy dialog and modal that floats
 // above the 3-column layout, plus the conflict-merge flow that owns its own
 // local state.
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
 import type { MergeResult } from "../../ipc/types";
 import type { Editor } from "@tiptap/react";
 
 import { useShallow } from "zustand/shallow";
 
-import { shouldDeferSave } from "../../hooks/use-auto-save";
+import {
+  askAboutConflictAgain,
+  conflictAnswered,
+} from "../../hooks/conflict-turns";
 import { reloadAfterConflictConsent } from "../../hooks/use-file-operations";
 import { useTranslation } from "../../i18n/useTranslation";
 import { readFile } from "../../ipc/invoke";
@@ -19,7 +22,6 @@ import { useUIStore } from "../../stores/ui/ui";
 import {
   applyConflictMerge,
   conflictLocalText,
-  mergeBaseOf,
   mergeWithoutBase,
   noteDiskTextFromRead,
 } from "../../utils/editor/conflict-merge";
@@ -151,36 +153,6 @@ function SkillTestDialogWrapper() {
   );
 }
 
-/**
- * §3.6 Brings the conflict modal back for `filePath` after a merge that did not happen — it could not
- * start, it was cancelled, or its write failed. Until the conflict is answered the file's saves stay
- * held off (`shouldDeferSave`), and with no modal there is no way to answer it. Nothing to ask when no
- * tab shows the file any more, or when the conflict was answered meanwhile. The modal shows one
- * conflict: if this file's is already on screen it covers this one, and another file's is answered
- * first, then this one is asked. The base and mtime are read now — a "Keep Local Edits" or another change in
- * between moved them.
- */
-function askAboutConflictAgain(filePath: string): void {
-  if (!useEditorStore.getState().tabs.some((t) => t.filePath === filePath)) {
-    return;
-  }
-  const entry = useFileStore.getState().getFileMtime(filePath);
-  if (!entry || !shouldDeferSave(entry)) return;
-  const shown = useUIStore.getState().conflictModal;
-  if (shown !== null) {
-    if (shown.filePath === filePath) return;
-    const unsubscribe = useUIStore.subscribe((state) => {
-      if (state.conflictModal !== null) return;
-      unsubscribe();
-      askAboutConflictAgain(filePath);
-    });
-    return;
-  }
-  useUIStore
-    .getState()
-    .openConflictModal(filePath, entry.canReloadMtime, mergeBaseOf(filePath));
-}
-
 /** §4.2 Dialog/overlay host — CommandPalette, every lazy modal, the conflict
  * banner, and the merge view. Rendered inside `<EditorContext>` at the same
  * tree position as before this was extracted (see App.tsx render). */
@@ -204,6 +176,14 @@ export function AppDialogs({
       })
     | null
   >(null);
+  // §3.6 The merge lives here (`mergeState`), the conflict it answers in the store (`conflictMerging`),
+  // and only the store outlives this component. Mounted again with a merge still marked — the error
+  // boundary's Retry mounts the app again — that merge is gone: ask about its conflict again, or every
+  // later conflict would wait behind it for good.
+  useEffect(() => {
+    const merging = useUIStore.getState().conflictMerging;
+    if (merging !== null) askAboutConflictAgain(merging);
+  }, []);
 
   return (
     <Suspense fallback={null}>
@@ -299,17 +279,21 @@ export function AppDialogs({
               askAboutConflictAgain(filePath);
               return;
             }
-            // §3.6 Into the tab that shows the file; no other tab is touched.
-            applyConflictMerge(filePath, merged).catch((err) => {
-              logger.error("[App] merge apply failed", err);
-              useUIStore
-                .getState()
-                .showToast(
-                  t("conflict.mergeFailed", { name: basename(filePath) }),
-                  "error",
-                );
-              askAboutConflictAgain(filePath);
-            });
+            // §3.6 Into the tab that shows the file; no other tab is touched. Written, the conflict is
+            // answered and the next waiting one is asked.
+            applyConflictMerge(filePath, merged).then(
+              () => conflictAnswered(filePath),
+              (err: unknown) => {
+                logger.error("[App] merge apply failed", err);
+                useUIStore
+                  .getState()
+                  .showToast(
+                    t("conflict.mergeFailed", { name: basename(filePath) }),
+                    "error",
+                  );
+                askAboutConflictAgain(filePath);
+              },
+            );
           }}
           onCancel={() => {
             const { filePath } = mergeState;

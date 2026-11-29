@@ -160,6 +160,7 @@ const OTHER_TEXT = "# OTHER\n\nother body\n";
 const COPY_TEXT = "COPY first\n";
 /** What another program wrote into NOTE, in place (the watcher reports that as `file:changed`). */
 const NOTE_CHANGED = "# NOTE\n\nchanged elsewhere\n";
+const OTHER_CHANGED = "# OTHER\n\nchanged elsewhere\n";
 
 const fileTab = (id: string, filePath: string) => ({
   contextId: "c",
@@ -326,7 +327,12 @@ beforeEach(() => {
     staleContentTabs: [],
     tabs: [fileTab("t1", NOTE), fileTab("t2", COPY), fileTab("t3", OTHER)],
   });
-  useUIStore.setState({ conflictModal: null, contentReloadVersion: 0 });
+  useUIStore.setState({
+    conflictMerging: null,
+    conflictModal: null,
+    conflictsWaiting: [],
+    contentReloadVersion: 0,
+  });
   for (const id of ["t1", "t2", "t3"]) clearOriginalDoc(id);
 });
 
@@ -483,23 +489,23 @@ describe("merging from the conflict modal", { timeout: 20000 }, () => {
     expect(useUIStore.getState().conflictModal).toBeNull();
   });
 
-  // What fails this: asking again over the conflict on screen. Another file's conflict arrived while
-  // the merge view was open; it is answered first, then this file's is asked.
-  it("asks again after the conflict on screen is answered, not over it", async () => {
+  // What fails this: asking the conflict that waited first. The cancelled merge leaves this file's
+  // conflict unanswered, and it is the one being answered: its modal comes back, and the other file's
+  // conflict, which came while the merge view was open, is asked after it.
+  it("asks again about the merged file before the conflict that waited", async () => {
     await backgroundConflict();
     fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
     await screen.findByRole("button", { name: "Cancel" });
-    await changeElsewhere(OTHER, "# OTHER\n\nchanged elsewhere\n");
-    expect(useUIStore.getState().conflictModal?.filePath).toBe(OTHER);
+    await changeElsewhere(OTHER, OTHER_CHANGED);
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(useUIStore.getState().conflictModal?.filePath).toBe(OTHER);
+    expect(useUIStore.getState().conflictModal?.filePath).toBe(NOTE);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Keep Local Edits" }),
     );
     await waitFor(() =>
-      expect(useUIStore.getState().conflictModal?.filePath).toBe(NOTE),
+      expect(useUIStore.getState().conflictModal?.filePath).toBe(OTHER),
     );
   });
 
@@ -571,6 +577,141 @@ describe("merging from the conflict modal", { timeout: 20000 }, () => {
 
     expect(mergeTexts.mock.calls[0][1]).toBe("# xNOTE\n\nnote body\n");
     expect(disk.get(NOTE)).toBe("# xNOTE\r\n\r\nnote body\r\n");
+  });
+});
+
+// §3.6 One conflict is answered at a time (#789 B). The watcher reports each file's conflict as it
+// comes; one reported while another is being answered — its modal on screen, or its merge view open —
+// waits, and is asked once that one is answered.
+describe("one conflict at a time", { timeout: 20000 }, () => {
+  // What fails this: writing the second conflict into the modal's one slot — the first file's
+  // conflict was gone, not asked again while its saves stayed held off (`shouldDeferSave`). Or an
+  // answer that closes the modal without asking the one that waited.
+  it.each(["Keep Local Edits", "Reload External Changes"])(
+    "asks about a second file's conflict once the first is answered (%s), not in its place",
+    async (answer) => {
+      await backgroundConflict();
+      await changeElsewhere(OTHER, OTHER_CHANGED);
+      expect(useUIStore.getState().conflictModal?.filePath).toBe(NOTE);
+
+      fireEvent.click(await screen.findByRole("button", { name: answer }));
+
+      await waitFor(() =>
+        expect(useUIStore.getState().conflictModal?.filePath).toBe(OTHER),
+      );
+    },
+  );
+
+  // What fails this: opening the second conflict's modal over the merge view. Its Merge would then
+  // replace the merge on screen, and the first file's conflict would be left with no way to answer.
+  it("keeps a conflict that comes during a merge until the merge is written", async () => {
+    await backgroundConflict();
+    fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
+    fireEvent.click(await screen.findByRole("button", { name: "내 것" }));
+    await changeElsewhere(OTHER, OTHER_CHANGED);
+    expect(useUIStore.getState().conflictModal).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Merge" }));
+
+    await waitFor(() =>
+      expect(useUIStore.getState().conflictModal?.filePath).toBe(OTHER),
+    );
+    expect(disk.get(NOTE)).toBe("# xNOTE\n\nnote body\n");
+  });
+
+  // What fails this: counting the merge as the answer when Apply is pressed rather than once it is
+  // written. The other file's conflict would take the screen, and this one, back after the failed
+  // write, would wait behind it.
+  it("asks again about the merged file first when its write fails", async () => {
+    await backgroundConflict();
+    fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
+    fireEvent.click(await screen.findByRole("button", { name: "내 것" }));
+    await changeElsewhere(OTHER, OTHER_CHANGED);
+    failingWrites.add(NOTE);
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Merge" }));
+
+    await waitFor(() =>
+      expect(useUIStore.getState().conflictModal?.filePath).toBe(NOTE),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Keep Local Edits" }),
+    );
+    await waitFor(() =>
+      expect(useUIStore.getState().conflictModal?.filePath).toBe(OTHER),
+    );
+  });
+
+  // What fails this: holding the turn only once the merge view is on screen. Between the Merge click
+  // and the view, the disk is read and the merge worked out; a conflict reported then showed its modal,
+  // whose Merge would replace this merge when it arrived.
+  it("keeps a conflict that comes before the merge view appears", async () => {
+    await backgroundConflict();
+    let release!: () => void;
+    heldReads.set(
+      NOTE,
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
+    await changeElsewhere(OTHER, OTHER_CHANGED);
+    expect(useUIStore.getState().conflictModal).toBeNull();
+
+    release();
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(useUIStore.getState().conflictModal?.filePath).toBe(NOTE);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Keep Local Edits" }),
+    );
+
+    await waitFor(() =>
+      expect(useUIStore.getState().conflictModal?.filePath).toBe(OTHER),
+    );
+  });
+
+  // What fails this: a merge marked in the store with the merge view gone. The view is this component's
+  // state, which a remount (the error boundary's Retry) drops; nothing would end that merge, and every
+  // later conflict would wait behind it.
+  it("asks about the merge's conflict again when the dialogs mount again", async () => {
+    await backgroundConflict();
+    fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
+    await screen.findByRole("button", { name: "Cancel" });
+
+    view?.unmount();
+    view = render(<Surface />);
+
+    await waitFor(() =>
+      expect(useUIStore.getState().conflictModal?.filePath).toBe(NOTE),
+    );
+    expect(useUIStore.getState().conflictMerging).toBeNull();
+  });
+
+  // What fails this: the next conflict in the answered one's dialog, or a button focused when it opens.
+  // The pointer and keys that answered one file are still on it: a second click of a double-click, or
+  // Enter pressed again on a focused Reload, would answer the next file too — Reload gives up its edits.
+  it("opens the next conflict as a new dialog that a second click or key does not answer", async () => {
+    await backgroundConflict();
+    await changeElsewhere(OTHER, OTHER_CHANGED);
+    const first = screen.getByRole("dialog");
+    expect(document.activeElement).toBe(first);
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep Local Edits" }));
+    await waitFor(() =>
+      expect(useUIStore.getState().conflictModal?.filePath).toBe(OTHER),
+    );
+    const next = screen.getByRole("dialog");
+    expect(first.isConnected).toBe(false);
+    expect(document.activeElement).toBe(next);
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep Local Edits" }), {
+      detail: 2,
+    });
+    expect(useUIStore.getState().conflictModal?.filePath).toBe(OTHER);
+    fireEvent.click(screen.getByRole("button", { name: "Keep Local Edits" }), {
+      detail: 1,
+    });
+    expect(useUIStore.getState().conflictModal).toBeNull();
   });
 });
 

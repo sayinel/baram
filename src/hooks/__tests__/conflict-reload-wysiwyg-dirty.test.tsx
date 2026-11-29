@@ -63,6 +63,7 @@ import {
   loadedTabId,
 } from "../../utils/editor/programmatic-update";
 import { serializeLiveDoc } from "../../utils/editor/serialize-live-doc";
+import { conflictAnswered, mergeConflictOnScreen } from "../conflict-turns";
 import { useAutoSave } from "../use-auto-save";
 import { useEditorEffects } from "../use-editor-effects";
 import { reloadAfterConflictConsent } from "../use-file-operations";
@@ -222,23 +223,24 @@ async function answerReload(path: string) {
   await settle(DELAY_PASSED);
   const { externalMtime } = useUIStore.getState().conflictModal!;
   await act(async () => {
-    useUIStore.getState().closeConflictModal();
+    conflictAnswered(path);
     reloadAfterConflictConsent(path, externalMtime);
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 
 /**
- * The Merge button, then Apply in the merge view with `merged`: the modal closes (ConflictModal.tsx),
- * and the merge view hands its text to `applyConflictMerge` (AppDialogs.tsx). Answered after a while,
- * as `answerReload` is.
+ * The Merge button, then Apply in the merge view with `merged`: the modal leaves the screen for the
+ * merge view (ConflictModal.tsx), which hands its text to `applyConflictMerge`, and the written merge
+ * answers the conflict (AppDialogs.tsx). Answered after a while, as `answerReload` is.
  */
 async function answerMerge(path: string, merged: string) {
   expect(asked()).toBe(path);
   await settle(DELAY_PASSED);
   await act(async () => {
-    useUIStore.getState().closeConflictModal();
+    mergeConflictOnScreen();
     await applyConflictMerge(path, merged);
+    conflictAnswered(path);
   });
 }
 
@@ -271,7 +273,12 @@ beforeEach(() => {
     staleContentTabs: [],
     tabs: [fileTab("t1", NOTE), fileTab("t3", OTHER), fileTab("t4", BIG)],
   });
-  useUIStore.setState({ conflictModal: null, contentReloadVersion: 0 });
+  useUIStore.setState({
+    conflictMerging: null,
+    conflictModal: null,
+    conflictsWaiting: [],
+    contentReloadVersion: 0,
+  });
   useUIStore.getState().dismissToast();
   for (const id of ["t1", "t3", "t4"]) clearOriginalDoc(id);
 });

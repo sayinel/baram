@@ -33,9 +33,9 @@ export const CHROME_SURFACES = Object.keys(
 
 export interface ConflictModalState {
   /**
-   * §3.6 The 3-way base, captured when the conflict was detected: the disk text the tab's text
-   * descends from (`mergeBaseOf`), or `null` with none recorded — the merge then asks about the whole
-   * file.
+   * §3.6 The 3-way base, read when the modal comes to ask about the conflict: the disk text the tab's
+   * text descends from (`mergeBaseOf`), or `null` with none recorded — the merge then asks about the
+   * whole file.
    */
   base: null | string;
   externalMtime: number;
@@ -191,8 +191,6 @@ interface UIState {
    * 알린다(스펙 0063 §3.3).
    */
   chromeTouched: Readonly<Partial<Record<ChromeSurface, true>>>;
-  /** §Phase5: Close the conflict modal (without resolution — used internally) */
-  closeConflictModal: () => void;
   closeExportDialog: () => void;
   closeTaskEdit: () => void;
   /** §close-guard: Close the shared unsaved-changes modal */
@@ -200,8 +198,23 @@ interface UIState {
   closeWeeklyReview: () => void;
   closeZettelTitleDialog: () => void;
   commandPaletteOpen: boolean;
-  /** §Phase5: External file change conflict modal state (null = closed) */
+  /**
+   * §3.6 The file whose conflict went from the modal to a merge: still being answered, so other
+   * conflicts keep waiting (`hooks/conflict-turns.ts`). Set from the Merge click — before the merge
+   * view appears — until the merge is written or the modal is back; `null` with no merge under way.
+   */
+  conflictMerging: null | string;
+  /**
+   * §Phase5: External file change conflict modal state (null = closed). §3.6 Opened and closed only by
+   * `hooks/conflict-turns.ts`, which keeps the conflicts that wait their turn.
+   */
   conflictModal: ConflictModalState | null;
+  /**
+   * §3.6 Files whose conflict was reported while one was being answered — the file in the merge too —
+   * in the order first reported, once each. What to ask is read when a file's turn comes
+   * (`hooks/conflict-turns.ts`).
+   */
+  conflictsWaiting: string[];
   /** When true, cursor moves to end of document after reload (e.g. Quick Capture append) */
   contentReloadCursorEnd: boolean;
   /** Monotonic counter — incremented after Global Search Replace / Quick Capture to signal editor reload */
@@ -210,12 +223,6 @@ interface UIState {
   dismissToast: () => void;
   exportDialogOpen: boolean;
   exportFormat: ExportFormat;
-  /** §Phase5: Open the conflict modal for a file that changed externally while dirty */
-  openConflictModal: (
-    filePath: string,
-    externalMtime: number,
-    base: null | string,
-  ) => void;
   openExportDialog: (format?: ExportFormat) => void;
   openQuickCapture: () => void;
   /** §313 전역 단축키로 여는 길 — 캡처창을 **태스크 모드로** 연다 */
@@ -417,7 +424,9 @@ export const useUIStore = create<UIState>((set) => ({
   quickSwitcherOpen: false,
   settingsOpen: false,
   aboutOpen: false,
+  conflictMerging: null,
   conflictModal: null,
+  conflictsWaiting: [],
   exportDialogOpen: false,
   exportFormat: "pdf" as ExportFormat,
   skillGeneratorDialogOpen: false,
@@ -443,11 +452,6 @@ export const useUIStore = create<UIState>((set) => ({
     title: "",
     confirmLabel: "Create",
   },
-
-  openConflictModal: (filePath, externalMtime, base) =>
-    set({ conflictModal: { base, externalMtime, filePath } }),
-
-  closeConflictModal: () => set({ conflictModal: null }),
 
   toast: null,
 

@@ -141,7 +141,12 @@ export function seedStores(tabs: EditorTab[], active: null | string): void {
     locale: "en",
     zoomLevel: 1,
   } as never);
-  useUIStore.setState({ conflictModal: null, toast: null } as never);
+  useUIStore.setState({
+    conflictMerging: null,
+    conflictModal: null,
+    conflictsWaiting: [],
+    toast: null,
+  } as never);
 }
 
 /** A clean file tab. */

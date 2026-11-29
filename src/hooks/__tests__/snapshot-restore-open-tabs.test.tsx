@@ -244,7 +244,12 @@ beforeEach(() => {
     tabs: [fileTab("t1", NOTE), fileTab("t3", OTHER), fileTab("t4", BIG)],
   });
   useSnapshotStore.setState({ fileHistoryPath: null, snapshots: [] });
-  useUIStore.setState({ conflictModal: null, contentReloadVersion: 0 });
+  useUIStore.setState({
+    conflictMerging: null,
+    conflictModal: null,
+    conflictsWaiting: [],
+    contentReloadVersion: 0,
+  });
   useUIStore.getState().dismissToast();
   for (const id of ["t1", "t3", "t4"]) clearOriginalDoc(id);
 });

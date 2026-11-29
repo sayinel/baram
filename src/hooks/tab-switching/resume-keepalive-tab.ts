@@ -13,7 +13,8 @@ import {
   scrollToTarget,
   takePendingScroll,
 } from "../../utils/editor/pending-scroll";
-import { showConflictModal, triggerAutoReload } from "../use-file-operations";
+import { askAboutConflict } from "../conflict-turns";
+import { triggerAutoReload } from "../use-file-operations";
 
 /**
  * §perf-large-file C3.5: if this tab has a COMPLETE keep-alive editor, show it and
@@ -80,7 +81,7 @@ export function resumeKeepaliveTab(
       } else {
         // §3.6 The 3-way base: what the app last knew to be on disk, not `openFiles` — a task
         // written into this tab while it was away put its unsaved text there (`unsavedTabText`).
-        showConflictModal(
+        askAboutConflict(
           incomingTab.filePath,
           mtimeEntry.canReloadMtime,
           mergeBaseOf(incomingTab.filePath),
