@@ -8,10 +8,15 @@
 // 덮었다. 활성 탭의 기준 문서(`programmatic-update.ts` 의 `originalDocs`)도 Reload 전 문서로 남아, 바깥에서
 // 더한 줄을 지우면 문서가 옛 기준과 같아 보여 저장되지 않았다 — 저장할 것이 없는 Reload 에서도 같다.
 //
+// Merge 를 고르고 병합 화면에서 Apply 한 탭(`applyConflictMerge`)도 같다. 병합 결과를 디스크에 쓴 뒤 활성 탭을
+// 같은 refresh effect 로 다시 그렸는데 `"fresh"` 를 넘겨 기준 문서가 병합 전에 마지막으로 설치하거나 저장한
+// 문서로 남았다 — 바깥 글을 그대로 받은 병합 뒤 바깥에서 더한 줄을 지우면 표시도 저장도 없었다.
+//
 // 앱이 묶는 대로 실제 훅을 묶는다(`task-toggle-background-dirty-tab` 의 하네스에 refresh effect 와 워처를
 // 더했다). 가짜는 IPC, 이벤트 구독(워처의 `file:changed` 를 시험이 쏜다), 탭 전환 훅에 넘기는 콜백들이다.
 // 모달은 그리지 않고, 버튼이 하는 일 — 모달을 닫고 `reloadAfterConflictConsent` 를 부른다
-// (ConflictModal.tsx 의 `onReload`, AppDialogs.tsx 가 넘기는 함수) — 을 한다.
+// (ConflictModal.tsx 의 `onReload`, AppDialogs.tsx 가 넘기는 함수) — 을 한다. 병합 화면도 그리지 않고, 그
+// 화면이 Apply 에 넘길 글을 시험이 정해 `applyConflictMerge` 에 넘긴다(AppDialogs.tsx 의 `onApply`).
 import { useRef } from "react";
 
 import type { ProgressiveLoadHandle } from "../../utils/editor/progressive-load";
@@ -51,6 +56,7 @@ import { useEditorStore } from "../../stores/editor/editor";
 import { useFileStore } from "../../stores/file/file";
 import { useSettingsStore } from "../../stores/settings/store";
 import { useUIStore } from "../../stores/ui/ui";
+import { applyConflictMerge } from "../../utils/editor/conflict-merge";
 import {
   clearOriginalDoc,
   isTabLoading,
@@ -192,12 +198,14 @@ const asked = () => useUIStore.getState().conflictModal?.filePath ?? null;
 
 let clock = 0;
 
-/** Another program writes `text` to `path`, and the watcher reports it (`file:changed`). */
-async function changeOnDisk(path: string, text: string) {
+/**
+ * Another program writes `text` to `path`, and the watcher reports it (`file:changed`) with the mtime
+ * `at`, or by default one later than any save this test made (`updateLastSaveMtime(…, Date.now())`) —
+ * not later, and the watcher takes it for the echo of that save.
+ */
+async function changeOnDisk(path: string, text: string, at?: number) {
   disk.set(path, text);
-  // Later than any save this test made (`updateLastSaveMtime(…, Date.now())`), or the watcher
-  // takes it for the echo of that save.
-  const mtime = Date.now() + 60_000 + ++clock * 1000;
+  const mtime = at ?? Date.now() + 60_000 + ++clock * 1000;
   await act(async () => {
     onFileChanged!({ payload: { mtime, path } });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -217,6 +225,20 @@ async function answerReload(path: string) {
     useUIStore.getState().closeConflictModal();
     reloadAfterConflictConsent(path, externalMtime);
     await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+/**
+ * The Merge button, then Apply in the merge view with `merged`: the modal closes (ConflictModal.tsx),
+ * and the merge view hands its text to `applyConflictMerge` (AppDialogs.tsx). Answered after a while,
+ * as `answerReload` is.
+ */
+async function answerMerge(path: string, merged: string) {
+  expect(asked()).toBe(path);
+  await settle(DELAY_PASSED);
+  await act(async () => {
+    useUIStore.getState().closeConflictModal();
+    await applyConflictMerge(path, merged);
   });
 }
 
@@ -408,6 +430,108 @@ describe(
       await installed("t4");
       await waitFor(() => expect(result.current.activeEditor).toBe(pooled));
       expect(serializeLiveDoc(pooled)).toBe(BIG_THEIRS);
+
+      deleteLastBlock(pooled);
+      expect(dirty("t4")).toBe(true);
+      await settle(DELAY_PASSED);
+      expect(disk.get(BIG)).toBe(BIG_TEXT);
+    });
+  },
+);
+
+// The merge here takes the other program's text as it is, and the next edit takes out what it added —
+// back to the document the tab was installed with, its baseline from before the merge. Each change is
+// reported at the present: nothing was saved before it, and the apply records its own write at
+// `Date.now()`, later than the change as in the app. The default, later mtime would hold every save after
+// the apply (`shouldDeferSave`), and send a keep-alive tab coming back through one more reload
+// (`resumeKeepaliveTab`).
+describe(
+  "§3.6 the conflict modal's Merge on a WYSIWYG tab",
+  { timeout: 20000 },
+  () => {
+    // What fails this: the apply refreshing the active tab without taking the merged document as its
+    // saved state (`applyConflictMerge` passing `"fresh"`). The next edit was compared with the
+    // document the tab was installed with, which this edit brings back — read as no change, so nothing
+    // marked it and nothing saved it.
+    it("compares the active tab's next edit with the merged document", async () => {
+      mount();
+      await installed("t1");
+      typeInto(editor, "x");
+      await changeOnDisk(NOTE, THEIRS, Date.now());
+      await answerMerge(NOTE, THEIRS);
+
+      expect(serializeLiveDoc(editor)).toBe(THEIRS);
+      expect(dirty("t1")).toBe(false);
+
+      deleteLastBlock(editor);
+      expect(dirty("t1")).toBe(true);
+      await settle(DELAY_PASSED);
+      expect(disk.get(NOTE)).toBe(ON_DISK);
+    });
+
+    // A background tab is marked stale (`markContentStale`), parses its text again when it comes back,
+    // and that load takes the baseline (`markContentLoaded`). This pins it.
+    it("compares a background tab's next edit with the merged document it comes back to", async () => {
+      mount();
+      await installed("t1");
+      typeInto(editor, "x");
+      show("t3");
+      await installed("t3");
+      await changeOnDisk(NOTE, THEIRS, Date.now());
+      await answerMerge(NOTE, THEIRS);
+      show("t1");
+      await installed("t1");
+      expect(serializeLiveDoc(editor)).toBe(THEIRS);
+      expect(dirty("t1")).toBe(false);
+
+      deleteLastBlock(editor);
+      expect(dirty("t1")).toBe(true);
+      await settle(DELAY_PASSED);
+      expect(disk.get(NOTE)).toBe(ON_DISK);
+    });
+
+    // The active tab of a large document is shown by its keep-alive editor, the editor the refresh
+    // effect is given (`activeEditor`). What fails this is what fails the active tab's test above.
+    it("compares an active keep-alive tab's next edit with the merged document", async () => {
+      useEditorStore.setState({ activeTabId: "t4" });
+      const { result } = mount();
+      await installed("t4");
+      await loadFinished("t4");
+      const pooled = result.current.keepalive.get("t4")!;
+      await waitFor(() => expect(result.current.activeEditor).toBe(pooled));
+      typeInto(pooled, "y");
+      await changeOnDisk(BIG, BIG_THEIRS, Date.now());
+      await answerMerge(BIG, BIG_THEIRS);
+
+      expect(serializeLiveDoc(pooled)).toBe(BIG_THEIRS);
+      expect(dirty("t4")).toBe(false);
+
+      deleteLastBlock(pooled);
+      expect(dirty("t4")).toBe(true);
+      await settle(DELAY_PASSED);
+      expect(disk.get(BIG)).toBe(BIG_TEXT);
+    });
+
+    // A background keep-alive tab is marked stale too. Coming back marks its content loaded
+    // (`resumeKeepaliveTab`), so the next update takes the baseline, and that signal has its live
+    // document patched to the text (`rereadMissedReload`). This pins it.
+    it("compares a background keep-alive tab's next edit with the merged document it comes back to", async () => {
+      useEditorStore.setState({ activeTabId: "t4" });
+      const { result } = mount();
+      await installed("t4");
+      await loadFinished("t4");
+      const pooled = result.current.keepalive.get("t4")!;
+      await waitFor(() => expect(result.current.activeEditor).toBe(pooled));
+      typeInto(pooled, "y");
+      show("t1");
+      await installed("t1");
+      await changeOnDisk(BIG, BIG_THEIRS, Date.now());
+      await answerMerge(BIG, BIG_THEIRS);
+      show("t4");
+      await installed("t4");
+      await waitFor(() => expect(result.current.activeEditor).toBe(pooled));
+      expect(serializeLiveDoc(pooled)).toBe(BIG_THEIRS);
+      expect(dirty("t4")).toBe(false);
 
       deleteLastBlock(pooled);
       expect(dirty("t4")).toBe(true);
