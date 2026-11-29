@@ -285,7 +285,7 @@ export function writeFile(path: string, content: string): Promise<void> {
 /**
  * §3.6 What this webview still has queued or running for `path`, if anything: settles, success or
  * failure, when the last of it does. The watcher waits on it before it judges an echo
- * (`use-file-watcher.ts`, #855 (a)).
+ * (`use-file-watcher.ts`, #1031).
  *
  * What makes the wait enough: anything awaiting this runs after the continuations of the callers that
  * awaited `writeFile` itself. `settled` hangs off `write` before `writeFile` returns, so its reaction is

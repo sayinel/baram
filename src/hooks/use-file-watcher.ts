@@ -221,7 +221,7 @@ async function judgeChange({
   path: filePath,
 }: ChangedPayload): Promise<void> {
   // §3.6 The echo of this webview's own write can arrive before that write's call returns: the
-  // watcher hears the rename, and the IPC answer comes on its own (#855 (a)). A tab's save records
+  // watcher hears the rename, and the IPC answer comes on its own (#1031). A tab's save records
   // `lastSaveMtime` right after its write resolves, and judged ahead of that record its own echo
   // reads as newer than the last save — a conflict modal about the tab's own save once more has been
   // typed into it. So the writes to this path land first (`writeInFlight` says why that is enough).

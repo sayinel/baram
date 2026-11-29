@@ -1084,7 +1084,7 @@ fn heard_for(kind: &EventKind, path: &Path) -> Vec<Heard> {
         // §3.6 rename. 그 이름에 이제 파일이 있으면 그 파일의 글이 바뀐 것일 수 있다 — 임시 파일을 대상
         // 위로 rename 하는 저장(앱의 `write_file`, `sed -i`, Python `os.replace`)은 macOS 에서 대상에
         // `Modify(Name)` 만 내고 `Modify(Data)` 는 내지 않는다. 몇 초 안에 제자리 쓰기가 있었던 파일만
-        // 그 쓰기의 플래그가 남아 `Modify(Data)` 가 함께 온다(2026-11-29 실측, #855 (a)). 생긴 것으로만
+        // 그 쓰기의 플래그가 남아 `Modify(Data)` 가 함께 온다(2026-11-29 실측, #1031). 생긴 것으로만
         // 알리면 그 파일을 연 탭은 듣지 못하고 다음 자동 저장이 바깥 글을 덮는다. 앱의 이동만은 글이
         // 그대로라 빼고(`content_change`), 탭은 프런트가 직접 옮긴다.
         EventKind::Modify(ModifyKind::Name(_)) => {
@@ -1970,7 +1970,7 @@ mod app_write_tests {
         app_writes().lock().unwrap().contains_key(&entry_key(path))
     }
 
-    // ── #855 (a) 기록은 rename 전에 남고, 이동은 쓰기와 따로 기록된다 ──
+    // ── #1031 기록은 rename 전에 남고, 이동은 쓰기와 따로 기록된다 ──
 
     /// 워처는 rename 을 그것을 한 호출이 돌아오기 **전에** 들을 수 있다. 그래서 `write_file` 은 기록을
     /// rename 전에 — 아직 그 경로에 파일이 없을 수도 있을 때 — 남긴다. 그 열쇠가 rename 이 놓은 파일을
@@ -2306,7 +2306,7 @@ mod app_write_tests {
     }
 }
 
-/// #855 (a) 워처 이벤트 하나가 프런트에 무엇으로 들리는가.
+/// #1031 워처 이벤트 하나가 프런트에 무엇으로 들리는가.
 #[cfg(test)]
 mod heard_tests {
     use super::*;

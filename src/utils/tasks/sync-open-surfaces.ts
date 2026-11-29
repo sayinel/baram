@@ -182,7 +182,7 @@ function spliceMatchingLine(
  * source-edited tab is left entirely alone — document, buffer and `openFiles`
  * snapshot (the close guard writes THAT for a background tab) — and the caller
  * tells the user. §3.6 The watcher's echo of the rewrite asks about such a tab
- * in the conflict modal (`use-file-watcher.ts`, #855 (a)), and until that is
+ * in the conflict modal (`use-file-watcher.ts`, #1031), and until that is
  * answered the tab's auto-saves wait (`shouldDeferSave`) — unless one ran before
  * the echo was judged: that save writes the old name back, and the echo, no newer
  * than it, is dropped. Until then its links show the old name. Clean

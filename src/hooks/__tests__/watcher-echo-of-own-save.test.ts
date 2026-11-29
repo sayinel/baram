@@ -1,4 +1,4 @@
-// §3.6 앱 자신의 저장이 돌아오는 메아리는 그 저장이 기록을 남긴 뒤에 판정한다 (#855 (a)).
+// §3.6 앱 자신의 저장이 돌아오는 메아리는 그 저장이 기록을 남긴 뒤에 판정한다 (#1031).
 //
 // 워처는 rename 으로 놓인 저장을 이제 `file:changed` 로 알린다(Rust `heard_for`) — 앱의 탭 저장도 임시 파일을
 // rename 하므로 저장마다 메아리가 온다. 저장은 쓰기를 기다린 직후 `lastSaveMtime` 을 남기고, 메아리는 그보다
@@ -115,7 +115,7 @@ beforeEach(() => {
   });
 });
 
-describe("§3.6 the echo of a write still running is judged after it (#855 (a))", () => {
+describe("§3.6 the echo of a write still running is judged after it (#1031)", () => {
   it("does not ask about the tab's own save when its echo arrives first", async () => {
     renderHook(() => useFileWatcher());
     await flush();
