@@ -223,18 +223,22 @@ describe("§3.6 the watcher asks about a source-edited tab (#789 D)", () => {
     expect(buffers.get("a")).toBe("changed outside again\n");
   });
 
-  // 동의 없는 리로드는 표시를 내리지 않는다 — 그 리로드가 글을 덮었다면 표시가 남은 유일한 흔적이다.
-  // 두 입구가 이 모양을 거르므로 `triggerAutoReload` 를 직접 불러 만든다. 떠난 탭이라 방어선이 버퍼를
-  // 덮는 것(이 PR 이 고친 #789 D 의 모양)을 먼저 확인해, 표시 단정이 공허하지 않게 한다.
-  it("keeps the marks when a reload nobody consented to overwrites a buffer", async () => {
+  // 동의 없는 리로드는 저장 안 됨이 적힌 탭(`isTabUnsaved`)에 닿지 않는다 — 읽기 뒤 `triggerAutoReload` 가
+  // 두 입구의 판정을 다시 해 충돌로 묻는다(읽는 사이의 편집, `auto-reload-edit-during-read.test.tsx`). 두
+  // 입구를 거치지 않고 직접 불러 그 판정만 본다 — 두 입구가 그렇듯 바깥 변경을 먼저 적어 가드를 올려 둔다.
+  // 떠난 탭이라 `saveOutgoingTab` 이 버퍼를 `openFiles` 에 넣었고, 그 판정이 없던 때에는
+  // 방어선(`syncSourceBuffers`)이 같아 보이는 버퍼를 디스크 글로 덮었다(#789 D 의 모양).
+  it("asks, leaving the buffer and the marks, when a reload nobody consented to finds a source-edited tab", async () => {
     leaveSourceTab(true);
+    useFileStore.getState().updateCanReloadMtime(NOTE, 5_000);
 
     await act(async () => {
       await triggerAutoReload(NOTE, 5_000);
     });
 
-    expect(buffers.get("a")).toBe(THEIRS);
+    expect(buffers.get("a")).toBe(MINE);
     expect(useEditorStore.getState().sourceEditedTabs).toContain("a");
+    expect(useUIStore.getState().conflictModal?.filePath).toBe(NOTE);
   });
 
   // 같은 버퍼 표면의 코드 탭은 `isDirty` 하나에 저장 안 됨을 적는다 — Reload 가 그 버퍼를 바꾸면 내린다.
