@@ -2070,16 +2070,21 @@ mod app_write_tests {
         assert_eq!(record_of(&p, mtime_ms(&p)), Some(AppWriteKind::Wrote));
     }
 
-    /// `dir` 안에서 `folded` 와 ASCII 대소문자만 다른 항목 — 볼륨이 지킨 이름을 읽는다.
+    /// `dir` 안에서 `folded` 와 ASCII 대소문자만 다른 항목 — 볼륨이 지킨 이름을 읽는다. 그런 항목이
+    /// **하나**일 때만 돌려준다. 대소문자를 가리는 볼륨에서는 덮였어야 할 이름과 새 이름이 둘 다 남고, 첫
+    /// 일치를 고르면 `read_dir` 순서에 따라 손대지 않은 옛 파일을 고른다(Linux CI 와 대소문자를 가리는 APFS
+    /// 이미지에서 실패, #1031).
     fn stored_name_of(dir: &Path, folded: &str) -> Option<PathBuf> {
-        std::fs::read_dir(dir)
+        let mut matching = std::fs::read_dir(dir)
             .unwrap()
             .flatten()
             .map(|e| e.path())
-            .find(|p| {
+            .filter(|p| {
                 p.file_name()
                     .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(folded))
-            })
+            });
+        let only = matching.next()?;
+        matching.next().is_none().then_some(only)
     }
 
     /// 대소문자를 접고 있던 이름을 지키는 볼륨에서 `note.md` 로 `Note.md` 를 덮어쓰면 `Note.md` 가
@@ -2094,8 +2099,8 @@ mod app_write_tests {
             .await
             .unwrap();
 
-        let kept = stored_name_of(d.path(), "note.md").unwrap();
-        if kept.file_name().unwrap() == "Note.md" {
+        let kept = stored_name_of(d.path(), "note.md");
+        if let Some(kept) = kept.filter(|k| k.file_name().unwrap() == "Note.md") {
             assert_eq!(record_of(&kept, mtime_ms(&kept)), Some(AppWriteKind::Wrote));
         }
     }
@@ -2114,20 +2119,30 @@ mod app_write_tests {
         .await
         .unwrap();
 
-        let kept = stored_name_of(d.path(), "note.md").unwrap();
-        if kept.file_name().unwrap() == "Note.md" {
+        let kept = stored_name_of(d.path(), "note.md");
+        if let Some(kept) = kept.filter(|k| k.file_name().unwrap() == "Note.md") {
             assert_eq!(record_of(&kept, mtime_ms(&kept)), Some(AppWriteKind::Moved));
         }
     }
 
     /// 앱이 옮긴 파일에 곧바로 쓰면(파일 rename 이 그 노트 자신의 링크를 고쳐 쓴다 — `rename/passes.rs`)
     /// 두 기록이 함께 있다. 이동의 이벤트를 쓰기가 rename 하기 전에 처리하든 뒤에 처리하든 앱의 것이다.
+    ///
+    /// 옮길 파일의 mtime 을 과거로 돌려 둔다. 갓 쓴 파일을 옮기고 곧바로 쓰면 그 쓰기가 같은 밀리초에 떨어질
+    /// 수 있고, 그러면 쓰기의 기록이 이동과 같은 mtime 을 지녀 더 최근인 "씀" 이 이긴다(Linux CI 에서 실패,
+    /// #1031). 그 판정은 옳다 — 그 mtime 의 글은 앱이 쓴 것이다. 이 시험이 보는 것은 두 기록이 함께 남는가다.
     #[tokio::test]
     async fn a_write_after_a_move_keeps_both_records() {
         let d = TempDir::new().unwrap();
         let from = d.path().join("a.md");
         let to = d.path().join("b.md");
         std::fs::write(&from, "옮길 글\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&from)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(10))
+            .unwrap();
         rename_file(from.to_str().unwrap(), to.to_str().unwrap())
             .await
             .unwrap();
