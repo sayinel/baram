@@ -465,7 +465,7 @@ describe("landing on disk", () => {
       "/vault/note.md",
       "hello ^fresh\n\n((#^fresh))\n",
     );
-    // The app's own write keeps the watcher quiet, so the index is told here.
+    // The watcher's echo reaches the index only after the batched sync waits, so it is told here.
     expect(updateFileIndex).toHaveBeenCalledWith("/vault/note.md");
   });
 
