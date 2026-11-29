@@ -53,9 +53,10 @@ const contentLoadedListeners = new Set<(tabId: string) => void>();
  * `sync-open-surfaces.ts`), or it runs with no tab named (a load's first blocks, and the empty
  * document `useTabSwitching` installs when no tab is left).
  *
- * ‼️ Deliberately not used as a "did the document change?" signal: those reloads change the document
- * without coming through here, which is why the plugin write guard compares document identity
- * instead (`editor-ops.ts`). This answers only "does the editor hold the active tab yet?".
+ * ‼️ Deliberately not used as a "did the document change?" signal: some of those reloads change the
+ * document without coming through here (a `"fresh"` content refresh, the reload after a global
+ * replace), which is why the plugin write guard compares document identity instead (`editor-ops.ts`).
+ * This answers only "does the editor hold the active tab yet?".
  */
 let lastLoadedTabId: null | string = null;
 
