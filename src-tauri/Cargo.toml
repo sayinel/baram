@@ -33,7 +33,7 @@ uuid = { version = "1", features = ["v4"] }
 chromiumoxide = { version = "0.9", default-features = false }
 chromiumoxide_cdp = "0.9"
 tempfile = "3"
-notify = "8"
+notify = "9"
 regex = "1"
 # §387 `baram <command>` — the CLI mode of this binary (src/cli). default-features = false
 # drops colour and suggestions; what is left is the derive parser, plain help/usage text
