@@ -107,19 +107,14 @@ export async function openRestoredContext(
  * Activate the restored file. One that does not open (deleted, unreadable —
  * `handleOpenFilePath` logs and returns) leaves the launch where "Restore last
  * folder" would: on `seat`, which `openRestoredContext` or the failed open may
- * have switched away from, without a FileContext the failed open created for it.
+ * have switched away from. A FileContext the failed open registered for the file
+ * is not left behind — `openFileByPath` takes it back when the read fails.
  */
 export async function openRestoredFile(
   file: string,
   seat: ContextInfo,
   handleOpenFilePath: (path: string) => Promise<void>,
 ): Promise<void> {
-  const fileContextsBefore = new Set(
-    useContextStore
-      .getState()
-      .contexts.filter((c) => c.contextType === "file")
-      .map((c) => c.id),
-  );
   await handleOpenFilePath(file);
   const { activeTabId, tabs } = useEditorStore.getState();
   if (tabs.find((t) => t.id === activeTabId)?.filePath === file) return;
@@ -129,23 +124,5 @@ export async function openRestoredFile(
   );
   if (useContextStore.getState().activeContextId !== seat.id) {
     await openFolder(seat.path);
-  }
-  // §89 `openFileByPath` creates (and switches to) a FileContext for an external
-  // file BEFORE reading it, so a file that exists but cannot be read leaves one
-  // behind with no tab — a context tab that opens nothing. Only one the failed
-  // open created goes, and only while no tab holds it.
-  const stray = useContextStore
-    .getState()
-    .contexts.filter(
-      (c) =>
-        c.contextType === "file" &&
-        !fileContextsBefore.has(c.id) &&
-        !tabs.some((t) => t.contextId === c.id),
-    );
-  for (const ctx of stray) {
-    await useContextStore
-      .getState()
-      .removeContext(ctx.id)
-      .catch(() => {});
   }
 }

@@ -5,13 +5,13 @@ import { FileText, Folder } from "lucide-react";
 import { useShallow } from "zustand/shallow";
 
 import { useTranslation } from "../../i18n/useTranslation";
-import { pickApprovedDir, pickApprovedFile } from "../../ipc/approval";
+import { pickApprovedDir } from "../../ipc/approval";
 import { initVault } from "../../ipc/context";
 import { addFolder } from "../../services/vault-context-loader";
 import { useContextStore } from "../../stores/context/context";
 import { useSettingsStore } from "../../stores/settings/store";
 import { logger } from "../../utils/logger";
-import { openFileByPath } from "../../utils/open-file";
+import { openPickedFile } from "../../utils/open-picked-file";
 import { basename } from "../../utils/path-utils";
 import { openRecentFile, openRecentFolder } from "../../utils/recent-open";
 
@@ -72,16 +72,10 @@ export function ContextAddMenu({ onClose, anchorRef }: Props) {
     }
   }, [onClose]);
 
-  const handleOpenFile = useCallback(async () => {
+  // issue 779 — the same "Open File" as the menu and Cmd+O, failure toast included.
+  const handleOpenFile = useCallback(() => {
     onClose();
-    try {
-      const selected = await pickApprovedFile();
-      if (selected) {
-        await openFileByPath(selected);
-      }
-    } catch (err) {
-      logger.error("[ContextAddMenu] openFile failed:", err);
-    }
+    void openPickedFile();
   }, [onClose]);
 
   const handleInitVault = useCallback(async () => {

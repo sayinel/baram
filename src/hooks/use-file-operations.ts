@@ -5,7 +5,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 
 import type { Editor } from "@tiptap/core";
 
-import { pickApprovedDir, pickApprovedFile } from "../ipc/approval";
+import { pickApprovedDir } from "../ipc/approval";
 import { readFile, updateFileIndex, writeFile } from "../ipc/invoke";
 import { notifyFileSave } from "../plugins/plugin-lifecycle";
 import { openFolder } from "../services/vault-context-loader";
@@ -38,6 +38,7 @@ import { isJournalPath } from "../utils/journal/journal";
 import { notifyJournalChanged } from "../utils/journal/journal-events";
 import { logger } from "../utils/logger";
 import { openFileByPath } from "../utils/open-file";
+import { openPickedFile } from "../utils/open-picked-file";
 import { basename } from "../utils/path-utils";
 import { askAboutConflictNow } from "./conflict-turns";
 import { requestCloseWorkspace } from "./use-close-guard";
@@ -307,38 +308,10 @@ export function useFileOperations({
     handleNewNamedFile(tabNumber === 1 ? "Untitled" : `Untitled ${tabNumber}`);
   }, [handleNewNamedFile]);
 
-  const handleOpenFile = useCallback(async () => {
-    const selected = await pickApprovedFile();
-    if (!selected) return;
-
-    // Check if already open
-    const { tabs: currentTabs } = useEditorStore.getState();
-    const existing = currentTabs.find((t) => t.filePath === selected);
-    if (existing) {
-      useEditorStore.getState().setActiveTab(existing.id);
-      return;
-    }
-
-    try {
-      // PDFs are binary — never read through the UTF-8 IPC (viewer loads
-      // them via asset:). Cache "" so tab switching treats the tab as loaded.
-      const content = isBinaryViewerFile(selected)
-        ? ""
-        : await readFile(selected);
-      const fileName = selected.split("/").pop() ?? "Unknown";
-      setFileContent(selected, content);
-      openTab({
-        contextId: "",
-        id: crypto.randomUUID(),
-        filePath: selected,
-        title: fileName,
-        isDirty: false,
-        isPinned: false,
-      });
-    } catch (err) {
-      logger.error("[App] Failed to open file:", err);
-    }
-  }, [setFileContent, openTab]);
+  // issue 779 — the menu, Cmd+O, the home screen and the command palette.
+  // `openPickedFile` makes sure a registered context covers the picked file before
+  // reading it, which Rust's read check requires.
+  const handleOpenFile = openPickedFile;
 
   const handleSave = useCallback(async () => {
     if (!editor) return;

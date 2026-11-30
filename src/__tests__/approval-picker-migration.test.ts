@@ -28,8 +28,11 @@ describe("§332 승인 피커 이전", () => {
     },
   );
 
+  // issue 779 — 파일 피커는 `openPickedFile` 한 곳에서 부른다. 이 시험은 그 파일이 Rust
+  // 피커를 쓰는지만 본다. 두 입구가 그 함수를 거치는지는
+  // `open-file-picker-registers-context.test.tsx` 가 본다.
   it("파일 열기가 Rust 피커를 쓴다", () => {
-    const src = readFileSync("src/hooks/use-file-operations.ts", "utf8");
+    const src = readFileSync("src/utils/open-picked-file.ts", "utf8");
     expect(src).toContain("pickApprovedFile");
   });
 
