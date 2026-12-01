@@ -177,6 +177,8 @@
   "fileEditor.conflict.reload": "Reload",
   "fileEditor.loading": "Loading…",
   "fileEditor.menuUnavailable": "This isn't available in a separate window.",
+  "fileOpen.failed": "Could not open “{name}”.",
+  "fileOpen.failedUnnamed": "Could not open the file.",
   "fileTree.accessDenied.bodyGeneric": "Baram doesn't have permission to read this folder. Check the folder's permissions, then retry.",
   "fileTree.accessDenied.bodyMac": "macOS blocked Baram from reading this folder. Grant access in System Settings, then retry.",
   "fileTree.accessDenied.details": "Show manual steps",

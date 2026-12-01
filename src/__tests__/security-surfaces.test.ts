@@ -78,16 +78,17 @@ function filesUnder(dir: string, out: string[] = []): string[] {
  * 효과인데 일부러 뺀 것 넷, 이유와 함께(코퍼스 표기는 위와 같다):
  *  - `pickApprovedDir` — 코퍼스 안 소비자 6개 파일 / 7호출지점(FileTree.tsx,
  *    TasksTab.tsx, JournalTab.tsx, ZettelkastenTab.tsx, VaultTab.tsx,
- *    ContextAddMenu.tsx 는 :66·:90 두 번), 코퍼스 밖에
- *    2개 파일이 더 있다(src/hooks/use-file-operations.ts:447,
- *    src/services/vault-create.ts:11) — 전체 8파일 / 9호출지점. 전부
+ *    ContextAddMenu.tsx 는 `handleOpenFolder`·`handleInitVault` 두 번), 코퍼스 밖에
+ *    2개 파일이 더 있다(src/hooks/use-file-operations.ts 의 `handleOpenFolder`,
+ *    src/services/vault-create.ts) — 전체 8파일 / 9호출지점. 전부
  *    `invoke("pick_approved_dir")`(`ipc/approval.ts:74-79`)로 네이티브 폴더 선택
  *    대화상자를 연다. OS 가 그리는 창이라 CSS 로 위장할 수 없고, FileTree·TasksTab
  *    같은 평범한 화면을 shadow DOM 으로 밀어 넣게 된다.
  *  - `pickApprovedFile` — 같은 이유로 뺀다: `invoke("pick_approved_file")`
  *    (`ipc/approval.ts:82`, "단독 파일을 고르게 하고, 그 파일을 승인한다")도 네이티브
- *    파일 선택 대화상자다. 코퍼스 안 소비자는 `ContextAddMenu.tsx:78` 하나, 코퍼스
- *    밖은 `src/hooks/use-file-operations.ts:218`.
+ *    파일 선택 대화상자다. 부르는 곳은 코퍼스 밖의 `src/utils/open-picked-file.ts`
+ *    (`openPickedFile`) 하나이고 코퍼스 안 소비자는 없다 — issue 779 가 파일 열기의
+ *    두 입구(`ContextAddMenu.tsx` 와 `use-file-operations.ts`)를 그 함수로 모았다.
  *  - `revocationFor` — 코퍼스 안 소비자는 PluginMarketplace.tsx(:141
  *    `shownRevocation`) · PluginDetailTab.tsx(:203) · usePluginActions.ts(`handleInstall`·`handleUpdate`).
  *    그중 무엇도 직접 그리지 않는다: PluginMarketplace 는 결과를 불리언으로 줄여

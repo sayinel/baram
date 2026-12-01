@@ -177,6 +177,8 @@
   "fileEditor.conflict.reload": "다시 불러오기",
   "fileEditor.loading": "불러오는 중…",
   "fileEditor.menuUnavailable": "별도 창에서는 쓸 수 없습니다.",
+  "fileOpen.failed": "'{name}' 열기에 실패했습니다.",
+  "fileOpen.failedUnnamed": "파일 열기에 실패했습니다.",
   "fileTree.accessDenied.bodyGeneric": "이 폴더를 읽을 권한이 없습니다. 폴더 권한을 확인한 뒤 다시 시도하세요.",
   "fileTree.accessDenied.bodyMac": "macOS가 이 폴더에 대한 Baram의 접근을 차단했습니다. 시스템 설정에서 권한을 부여한 뒤 다시 시도하세요.",
   "fileTree.accessDenied.details": "수동 설정 방법 보기",
