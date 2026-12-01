@@ -236,7 +236,7 @@ export function JournalTab({
                   dangerouslySetInnerHTML={{
                     __html: resolveImageSrcs(
                       renderSimpleMarkdown(entry.oneLine) || emptyRender,
-                      entry.path.substring(0, entry.path.lastIndexOf("/")),
+                      entry.path,
                     ),
                   }}
                 />
@@ -247,7 +247,7 @@ export function JournalTab({
                 dangerouslySetInnerHTML={{
                   __html: resolveImageSrcs(
                     renderSimpleMarkdown(entry.diaryContent) || emptyRender,
-                    entry.path.substring(0, entry.path.lastIndexOf("/")),
+                    entry.path,
                   ),
                 }}
               />

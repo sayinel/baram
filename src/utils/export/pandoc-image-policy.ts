@@ -12,7 +12,7 @@ import type {
 
 import { t } from "../../i18n";
 import { contextRootOf, useContextStore } from "../../stores/context/context";
-import { hasDriveLetter, isUnderRoot, toPosixPath } from "../path-utils";
+import { owningDirectoryContext } from "../owning-directory-context";
 import {
   MAX_STAGED_IMAGES,
   rewriteImageTagsAsMarkdown,
@@ -152,39 +152,4 @@ export function hasEmbeddingContext(
   contexts: readonly ContextInfo[],
 ): boolean {
   return owningDirectoryContext(documentPath, contexts) !== null;
-}
-
-/**
- * issue 545: the vault or folder context whose files an export of
- * `documentPath` may embed — the deepest directory context holding it, as
- * everywhere else in the app (§81, longest prefix). Never a `File` context:
- * a file opened on its own authorizes exactly that file. Not the tab's own
- * context: `openTab` backfills that id from whatever context was active, and
- * a wider one would let `../secret.png` climb past a folder the user opened
- * on purpose. This is the user-facing half of the rule; the backend
- * re-derives the boundary from canonical paths
- * (`ContextManager::owning_directory_root`).
- */
-function owningDirectoryContext(
-  documentPath: string,
-  contexts: readonly ContextInfo[],
-): ContextInfo | null {
-  let best: ContextInfo | null = null;
-  let bestLength = -1;
-  for (const c of contexts) {
-    if (c.contextType === "file") continue;
-    // Windows: the root and the document may differ in drive-letter or
-    // directory case and in separator (`C:\Vault` vs `c:/vault/…`), and are
-    // still one tree — the same rule `relativeScope` applies (issue 631).
-    const fold = hasDriveLetter(documentPath) || hasDriveLetter(c.path);
-    const candidate = fold ? toPosixPath(documentPath) : documentPath;
-    const root = fold ? toPosixPath(c.path) : c.path;
-    if (!isUnderRoot(candidate, root, fold)) continue;
-    const length = contextRootOf(root).length;
-    if (length > bestLength) {
-      best = c;
-      bestLength = length;
-    }
-  }
-  return best;
 }

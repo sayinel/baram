@@ -16,13 +16,17 @@
 // 바꾼다. 내보내기(HTML/PDF)도 마크다운에서 다시 렌더하므로 원본을 쓴다.
 import { useEffect, useState } from "react";
 
-import { activeFileDir } from "../../../utils/active-file-dir";
+import { activeFileDir, activeMediaRoot } from "../../../utils/active-file-dir";
 import {
   cachedThumbUrl,
   PREVIEW_MAX_PX,
   resolveThumbUrl,
 } from "../../../utils/journal/photo-thumbnail";
-import { isRemoteOrData, resolveMediaSrc } from "../../../utils/media-src";
+import {
+  isRemoteOrData,
+  localMediaPath,
+  resolveMediaSrc,
+} from "../../../utils/media-src";
 
 /**
  * **원본**의 URL — 프리뷰가 아니다. "원본 보기"(ImageOriginalView)만 쓴다.
@@ -38,7 +42,7 @@ import { isRemoteOrData, resolveMediaSrc } from "../../../utils/media-src";
  * 직접 호출한다.
  */
 export function originalImageUrl(rawSrc: string): string {
-  return resolveMediaSrc(rawSrc, activeFileDir());
+  return resolveMediaSrc(rawSrc, activeFileDir(), activeMediaRoot());
 }
 
 /**
@@ -84,15 +88,16 @@ export function useImagePreview(rawSrc: string): null | string {
 }
 
 /**
- * 상대 경로를 현재 파일의 디렉터리에 붙여 절대 경로로 만든다.
+ * 상대 경로를 현재 파일의 디렉터리에 붙여 절대 경로로 만든다. 그 파일의 context 안에서 `.` · `..` 를
+ * 푼다 — 썸네일 · 타일 명령은 `..` 가 든 경로를 거부한다(`localMediaPath`).
  *
  * 활성 탭 기준(§286 관련 함정 포함)은 `active-file-dir.ts`의 `activeFileDir`가 갖는다 —
- * 이미지와 동영상이 같은 규칙으로 상대경로를 풀도록 (§293) 그쪽으로 통합했다.
+ * 이미지와 동영상이 같은 규칙으로 상대경로를 풀도록 (§293) 그쪽으로 통합했다. 경로를 푸는 규칙은
+ * `resolveMediaSrc` 와 같은 `localMediaPath` 하나다 — 폴백 URL 이 `originalImageUrl` 과 같은
+ * 글자여야 원본 보기가 "프리뷰가 곧 원본" 을 가린다.
  */
 function absolutePathOf(src: string): null | string {
-  if (src.startsWith("/")) return src;
-  const dir = activeFileDir();
-  return dir ? `${dir}/${src}` : null;
+  return localMediaPath(src, activeFileDir(), activeMediaRoot());
 }
 
 /** 기다릴 필요가 없는 경우의 URL(원격·데이터 URI, 또는 이미 캐시된 프리뷰). 없으면 null. */

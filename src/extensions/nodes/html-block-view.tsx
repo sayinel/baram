@@ -11,7 +11,7 @@ import { Selection } from "@tiptap/pm/state";
 import { type NodeViewProps, NodeViewWrapper } from "@tiptap/react";
 
 import { useTranslation } from "../../i18n/useTranslation";
-import { activeFileDir } from "../../utils/active-file-dir";
+import { activeFileDir, activeMediaRoot } from "../../utils/active-file-dir";
 import { focusEditorView } from "../../utils/editor/focus-editor-view";
 import { sanitizeHtmlBlock } from "../../utils/markdown/html-sanitize";
 import { isWysiwygVimModal, vimPluginKey } from "../plugins/vim/vim-keys";
@@ -347,9 +347,9 @@ export function HtmlBlockView({
  * 소독된 HTML을 주입하고, **주입된 DOM 위에서** 상대경로 미디어 src를 해석한다
  * (§294 최종 게이트 I3). 무엇을·왜 고치는지는 resolve-html-media-srcs.ts.
  *
- * ‼️ `key={baseDir}`가 재해석의 **유일한 보증**이다. 해석은 멱등 가드
+ * ‼️ `key`(baseDir 와 mediaRoot)가 재해석의 **유일한 보증**이다. 해석은 멱등 가드
  * (`value.startsWith("asset:")`)를 들고 있어 이미 `asset:`이 된 src를 두 번
- * 고치지 않는다 — 그러니 baseDir이 바뀌었을 때 다시 해석하려면 주입된 DOM이
+ * 고치지 않는다 — 그러니 둘 중 하나가 바뀌었을 때 다시 해석하려면 주입된 DOM이
  * 원래의 상대경로로 돌아와 있어야 하고, 그 리셋을 일으키는 것이 이 key다.
  *
  * ‼️ 예전에는 key 없이도 됐는데, 그건 React가 **매 렌더 innerHTML을 다시
@@ -362,7 +362,7 @@ export function HtmlBlockView({
  * React의 재주입 주기에 기대지 말고 우리가 리셋 시점을 정한다.
  *
  * ‼️ deps 없는 effect는 그대로 둔다. html이 바뀌면 React가 새 markup을 심고,
- * baseDir이 바뀌면 key가 심으므로 effect는 그 두 경우를 모두 뒤따르기만 하면
+ * baseDir · mediaRoot 가 바뀌면 key가 심으므로 effect는 그 두 경우를 모두 뒤따르기만 하면
  * 된다. 멱등이라 그 밖의 렌더에서는 아무 일도 하지 않는다.
  *
  * ‼️ `useLayoutEffect`인 이유: 페인트 전에 끝내야 상대경로 src로 요청이 한 번
@@ -382,16 +382,17 @@ function HtmlBlockRender({
 }): React.ReactElement {
   const ref = useRef<HTMLDivElement>(null);
   const baseDir = activeFileDir();
+  const mediaRoot = activeMediaRoot();
 
   useLayoutEffect(() => {
-    if (ref.current) resolveMediaSrcsIn(ref.current, baseDir);
+    if (ref.current) resolveMediaSrcsIn(ref.current, baseDir, mediaRoot);
   });
 
   return (
     <div
       className={className}
       dangerouslySetInnerHTML={{ __html: html }}
-      key={baseDir ?? ""}
+      key={`${baseDir ?? ""}\n${mediaRoot ?? ""}`}
       ref={ref}
     />
   );

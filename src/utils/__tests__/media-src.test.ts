@@ -130,27 +130,94 @@ describe("embedUrlFor (§293)", () => {
 
 describe("resolveMediaSrc (§296)", () => {
   it("passes remote URLs and data URIs through untouched", () => {
-    expect(resolveMediaSrc("https://x.test/a.mp4", "/vault")).toBe(
+    expect(resolveMediaSrc("https://x.test/a.mp4", "/vault", null)).toBe(
       "https://x.test/a.mp4",
     );
-    expect(resolveMediaSrc("data:video/mp4;base64,AAA", "/vault")).toBe(
+    expect(resolveMediaSrc("data:video/mp4;base64,AAA", "/vault", null)).toBe(
       "data:video/mp4;base64,AAA",
     );
   });
 
   it("resolves a relative path against the base directory", () => {
-    expect(resolveMediaSrc("assets/clip.mp4", "/vault/notes")).toBe(
+    expect(resolveMediaSrc("assets/clip.mp4", "/vault/notes", null)).toBe(
       "asset://localhost//vault/notes/assets/clip.mp4",
     );
   });
 
-  it("leaves absolute paths alone and tolerates a missing base directory", () => {
-    expect(resolveMediaSrc("/abs/clip.mp4", "/vault")).toBe(
+  // An absolute path is the note's own choice of file: resolving it reaches nothing it could
+  // not already name, and `normalizePath` would turn a Windows UNC `//server/share` into a
+  // drive path. What fails this: running absolute paths through the resolver.
+  it("leaves absolute paths alone — even with `..` or a leading `//` — and tolerates a missing base directory", () => {
+    expect(resolveMediaSrc("/abs/clip.mp4", "/vault", "/vault")).toBe(
       "asset://localhost//abs/clip.mp4",
     );
-    expect(resolveMediaSrc("clip.mp4", null)).toBe(
+    expect(
+      resolveMediaSrc("/vault/notes/../a.png", "/vault/notes", "/vault"),
+    ).toBe("asset://localhost//vault/notes/../a.png");
+    expect(resolveMediaSrc("//server/share/a.png", "/vault", "/vault")).toBe(
+      "asset://localhost///server/share/a.png",
+    );
+    expect(resolveMediaSrc("clip.mp4", null, null)).toBe(
       "asset://localhost/clip.mp4",
     );
+  });
+
+  // The asset protocol refuses any path with a `..` component before it reads (tauri's
+  // `SafePathBuf`, logged as "cannot traverse directory"), so `../assets/a.png` — a correct
+  // relative path in a note one folder below its images — painted as a broken image. What
+  // fails this: joining `baseDir` and `src` without resolving the dot segments.
+  it("resolves `..` and `.` inside the root, so the asset URL carries no dot segment", () => {
+    expect(
+      resolveMediaSrc(
+        "../../assets/figures/a.png",
+        "/vault/docs/arch/sys",
+        "/vault",
+      ),
+    ).toBe("asset://localhost//vault/docs/assets/figures/a.png");
+    expect(resolveMediaSrc("./assets/a.png", "/vault/notes", "/vault")).toBe(
+      "asset://localhost//vault/notes/assets/a.png",
+    );
+    // Up to the root itself, and the root spelled with a trailing separator.
+    expect(resolveMediaSrc("../a.png", "/vault/notes", "/vault/")).toBe(
+      "asset://localhost//vault/a.png",
+    );
+  });
+
+  // Resolved without a bound, `../../../Library/…` from a shared note reaches the asset
+  // scope's static `$APPDATA/**` without knowing the user's name, and HTML export inlines
+  // what it reads. Past the root the path keeps its `..`, which both gates refuse as before.
+  // What fails this: resolving without comparing against the root, or comparing by string
+  // prefix (`/vault-secret` starts with `/vault`).
+  it("leaves `..` unresolved once it climbs past the root", () => {
+    expect(
+      resolveMediaSrc("../../Library/x.png", "/me/vault/notes", "/me/vault"),
+    ).toBe("asset://localhost//me/vault/notes/../../Library/x.png");
+    expect(
+      resolveMediaSrc("../../vault-secret/a.png", "/vault/notes", "/vault"),
+    ).toBe("asset://localhost//vault/notes/../../vault-secret/a.png");
+    // On Unix `\` is a character of a name: `/vault\x` is the folder beside `/vault`.
+    expect(
+      resolveMediaSrc("../../vault\\x/secret.png", "/vault/notes", "/vault"),
+    ).toBe("asset://localhost//vault/notes/../../vault\\x/secret.png");
+    // No root: the base directory is the bound.
+    expect(resolveMediaSrc("../a.png", "/vault/notes", null)).toBe(
+      "asset://localhost//vault/notes/../a.png",
+    );
+    expect(resolveMediaSrc("x/../a.png", "/vault/notes", null)).toBe(
+      "asset://localhost//vault/notes/a.png",
+    );
+  });
+
+  // `normalizePath` splits on `/` alone, so its `..` would pop the whole `C:\vault\notes` and
+  // leave a relative `assets/a.png`. A Windows-spelled folder keeps its drive, and the root is
+  // compared without case or separator spelling.
+  it("resolves `..` under a Windows-spelled folder without losing the drive", () => {
+    expect(
+      resolveMediaSrc("../assets/a.png", "C:\\vault\\notes", "c:/Vault"),
+    ).toBe("asset://localhost/C:\\vault\\assets\\a.png");
+    expect(
+      resolveMediaSrc("../../a.png", "C:\\vault\\notes", "C:\\vault"),
+    ).toBe("asset://localhost/C:\\vault\\notes/../../a.png");
   });
 });
 
@@ -218,7 +285,7 @@ describe("classifyMediaSrc ignores surrounding whitespace (§294 M6)", () => {
   // ‼️ The trim belongs to CLASSIFICATION only. resolveMediaSrc must keep the
   // raw path — a file really named "clip.mp4 " is only found with its space.
   it("does not let the trim reach the resolved asset URL", () => {
-    expect(resolveMediaSrc("clip.mp4 ", "/vault")).toBe(
+    expect(resolveMediaSrc("clip.mp4 ", "/vault", null)).toBe(
       "asset://localhost//vault/clip.mp4 ",
     );
   });

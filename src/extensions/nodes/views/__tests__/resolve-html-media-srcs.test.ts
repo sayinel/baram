@@ -30,13 +30,27 @@ function srcs(el: HTMLElement): (null | string)[] {
 describe("resolveMediaSrcsIn (§294 gate I3)", () => {
   it("resolves a relative path against baseDir", () => {
     const el = root('<img src="assets/a.png">');
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     expect(srcs(el)).toEqual(["asset://localhost//vault/notes/assets/a.png"]);
+  });
+
+  // The html block hands `mediaRoot` on to `resolveMediaSrc`: `..` resolves inside it and is
+  // left as written past it. What fails this: dropping the argument on the way through.
+  it("resolves `..` inside mediaRoot and leaves it past mediaRoot", () => {
+    const el = root('<img src="../assets/a.png">');
+    resolveMediaSrcsIn(el, "/vault/notes", "/vault");
+    expect(srcs(el)).toEqual(["asset://localhost//vault/assets/a.png"]);
+
+    const past = root('<img src="../assets/a.png">');
+    resolveMediaSrcsIn(past, "/vault/notes", "/vault/notes");
+    expect(srcs(past)).toEqual([
+      "asset://localhost//vault/notes/../assets/a.png",
+    ]);
   });
 
   it("resolves an absolute local path without prefixing baseDir", () => {
     const el = root('<img src="/abs/a.png">');
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     expect(srcs(el)).toEqual(["asset://localhost//abs/a.png"]);
   });
 
@@ -44,7 +58,7 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
     const el = root(
       '<img src="http://x.test/a.png"><img src="https://x.test/b.png"><img src="data:image/png;base64,AA">',
     );
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     expect(srcs(el)).toEqual([
       "http://x.test/a.png",
       "https://x.test/b.png",
@@ -54,24 +68,24 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
 
   it("leaves the Windows asset spelling alone (isRemoteOrData catches it)", () => {
     const el = root('<img src="http://asset.localhost/%2Fvault%2Fa.png">');
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     expect(srcs(el)).toEqual(["http://asset.localhost/%2Fvault%2Fa.png"]);
   });
 
   // THE guard: a second pass must not prefix baseDir onto its own output.
   it("is idempotent — a second call does not re-prefix", () => {
     const el = root('<img src="a.png">');
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     const once = srcs(el);
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     expect(srcs(el)).toEqual(once);
     expect(srcs(el)).toEqual(["asset://localhost//vault/notes/a.png"]);
   });
 
   it("is idempotent even when baseDir changed between the two calls", () => {
     const el = root('<img src="a.png">');
-    resolveMediaSrcsIn(el, "/vault/notes");
-    resolveMediaSrcsIn(el, "/vault/other");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
+    resolveMediaSrcsIn(el, "/vault/other", null);
     expect(srcs(el)).toEqual(["asset://localhost//vault/notes/a.png"]);
   });
 
@@ -85,16 +99,16 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
     const el = root('<img src="https://x.test/a.png">');
     const img = el.querySelector("img")!;
     const spy = vi.spyOn(img, "setAttribute");
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     expect(spy).not.toHaveBeenCalled();
   });
 
   it("does not write the src attribute again on a second pass", () => {
     const el = root('<img src="a.png">');
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     const img = el.querySelector("img")!;
     const spy = vi.spyOn(img, "setAttribute");
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     expect(spy).not.toHaveBeenCalled();
   });
 
@@ -110,7 +124,7 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
   // so the next member (audio, source, track) cannot escape the way video did.
   it("resolves a video src", () => {
     const el = root('<video src="assets/clip.mp4" width="60%"></video>');
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     expect(el.querySelector("video")?.getAttribute("src")).toBe(
       "asset://localhost//vault/notes/assets/clip.mp4",
     );
@@ -118,7 +132,7 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
 
   it("resolves an audio src", () => {
     const el = root('<audio src="assets/a.mp3" controls></audio>');
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     expect(el.querySelector("audio")?.getAttribute("src")).toBe(
       "asset://localhost//vault/notes/assets/a.mp3",
     );
@@ -126,7 +140,7 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
 
   it("resolves a <source> child inside a video", () => {
     const el = root('<video><source src="assets/clip.mp4"></video>');
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     expect(el.querySelector("source")?.getAttribute("src")).toBe(
       "asset://localhost//vault/notes/assets/clip.mp4",
     );
@@ -134,7 +148,7 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
 
   it("resolves a track src", () => {
     const el = root('<video src="a.mp4"><track src="subs.vtt"></video>');
-    resolveMediaSrcsIn(el, "/d");
+    resolveMediaSrcsIn(el, "/d", null);
     expect(el.querySelector("track")?.getAttribute("src")).toBe(
       "asset://localhost//d/subs.vtt",
     );
@@ -145,7 +159,7 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
   // resolving only src would leave a broken poster over a working player.
   it("resolves a video poster alongside its src", () => {
     const el = root('<video src="clip.mp4" controls poster="p.jpg"></video>');
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     const v = el.querySelector("video")!;
     expect(v.getAttribute("src")).toBe(
       "asset://localhost//vault/notes/clip.mp4",
@@ -157,7 +171,7 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
 
   it("leaves a remote video src alone", () => {
     const el = root('<video src="https://x.test/a.mp4"></video>');
-    resolveMediaSrcsIn(el, "/vault/notes");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
     expect(el.querySelector("video")?.getAttribute("src")).toBe(
       "https://x.test/a.mp4",
     );
@@ -165,8 +179,8 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
 
   it("is idempotent for a video src too", () => {
     const el = root('<video src="a.mp4"></video>');
-    resolveMediaSrcsIn(el, "/vault/notes");
-    resolveMediaSrcsIn(el, "/vault/other");
+    resolveMediaSrcsIn(el, "/vault/notes", null);
+    resolveMediaSrcsIn(el, "/vault/other", null);
     expect(el.querySelector("video")?.getAttribute("src")).toBe(
       "asset://localhost//vault/notes/a.mp4",
     );
@@ -176,7 +190,7 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
     const el = root(
       '<div><img src="a.png"><video src="b.mp4"></video><audio><source src="c.mp3"></audio></div>',
     );
-    resolveMediaSrcsIn(el, "/d");
+    resolveMediaSrcsIn(el, "/d", null);
     expect(
       [...el.querySelectorAll("[src]")].map((e) => e.getAttribute("src")),
     ).toEqual([
@@ -190,7 +204,7 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
   // sanitization but is a comma-separated descriptor list, so it is left alone.
   it("leaves srcset unresolved (documented limit)", () => {
     const el = root('<img src="a.png" srcset="a2.png 2x">');
-    resolveMediaSrcsIn(el, "/d");
+    resolveMediaSrcsIn(el, "/d", null);
     expect(el.querySelector("img")?.getAttribute("srcset")).toBe("a2.png 2x");
     expect(el.querySelector("img")?.getAttribute("src")).toBe(
       "asset://localhost//d/a.png",
@@ -199,7 +213,7 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
 
   it("resolves every img, not just the first", () => {
     const el = root('<img src="a.png"><p>x</p><img src="sub/b.png">');
-    resolveMediaSrcsIn(el, "/d");
+    resolveMediaSrcsIn(el, "/d", null);
     expect(srcs(el)).toEqual([
       "asset://localhost//d/a.png",
       "asset://localhost//d/sub/b.png",
@@ -208,28 +222,28 @@ describe("resolveMediaSrcsIn (§294 gate I3)", () => {
 
   it("skips an img with no src attribute at all", () => {
     const el = root('<img alt="x">');
-    resolveMediaSrcsIn(el, "/d");
+    resolveMediaSrcsIn(el, "/d", null);
     expect(srcs(el)).toEqual([null]);
   });
 
   it("touches nothing when there is no img", () => {
     const el = root("<div><p>plain</p></div>");
     const before = el.innerHTML;
-    resolveMediaSrcsIn(el, "/d");
+    resolveMediaSrcsIn(el, "/d", null);
     expect(el.innerHTML).toBe(before);
   });
 
   // A null baseDir happens on a single-file open (§89) with no active tab dir.
   it("still converts a relative path when baseDir is null", () => {
     const el = root('<img src="a.png">');
-    resolveMediaSrcsIn(el, null);
+    resolveMediaSrcsIn(el, null, null);
     expect(srcs(el)).toEqual(["asset://localhost/a.png"]);
   });
 
   it("adds no elements and removes none", () => {
     const el = root('<div><img src="a.png"><span>t</span></div>');
     const count = el.querySelectorAll("*").length;
-    resolveMediaSrcsIn(el, "/d");
+    resolveMediaSrcsIn(el, "/d", null);
     expect(el.querySelectorAll("*").length).toBe(count);
     expect(el.querySelector("span")?.textContent).toBe("t");
   });

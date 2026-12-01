@@ -8,7 +8,7 @@ import { Captions, Maximize } from "lucide-react";
 import { useSettingsHydrated } from "../../hooks/use-settings-hydrated";
 import { useTranslation } from "../../i18n/useTranslation";
 import { useSettingsStore } from "../../stores/settings/store";
-import { activeFileDir } from "../../utils/active-file-dir";
+import { activeFileDir, activeMediaRoot } from "../../utils/active-file-dir";
 import {
   isFullscreenSupported,
   requestVideoFullscreen,
@@ -32,6 +32,7 @@ export function VideoView({ node, updateAttributes, selected }: NodeViewProps) {
   const widthPixel = node.attrs.widthPixel as number | undefined;
 
   const baseDir = activeFileDir();
+  const mediaRoot = activeMediaRoot();
   const kind = useMemo(() => classifyMediaSrc(rawSrc), [rawSrc]);
   const isEmbed = kind === "video-embed";
   const embedUrl = useMemo(
@@ -40,8 +41,9 @@ export function VideoView({ node, updateAttributes, selected }: NodeViewProps) {
   );
   // #t=0.1 — moov atom + 첫 프레임만 받아 포스터로 쓴다 (§17.2-7). Range 지원 전제.
   const fileSrc = useMemo(
-    () => (isEmbed ? "" : `${resolveMediaSrc(rawSrc, baseDir)}#t=0.1`),
-    [isEmbed, rawSrc, baseDir],
+    () =>
+      isEmbed ? "" : `${resolveMediaSrc(rawSrc, baseDir, mediaRoot)}#t=0.1`,
+    [isEmbed, rawSrc, baseDir, mediaRoot],
   );
   // 보안 리뷰 Medium 수정: 원격(`https://`)/data URI 동영상은 `preload="metadata"`
   // 여도 문서를 여는 순간 요청이 나간다 — provider 임베드용으로 만든 클릭-게이트
