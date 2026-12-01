@@ -29,13 +29,12 @@ export function OneLineEditor({ entry, onSave }: OneLineEditorProps) {
   }, [entry.oneLine]);
 
   if (!editing) {
-    const fileDir = entry.path.substring(0, entry.path.lastIndexOf("/"));
     return (
       <div
         className="memories-oneline memories-oneline-editable memories-md-render"
         dangerouslySetInnerHTML={{
           __html: entry.oneLine
-            ? resolveImageSrcs(renderSimpleMarkdown(entry.oneLine), fileDir)
+            ? resolveImageSrcs(renderSimpleMarkdown(entry.oneLine), entry.path)
             : // Wrapped in a <p> because it shares the markdown render path above. Locale
               // strings are ours and carry no markup, so nothing here needs escaping.
               `<p>${t("journal.oneline.prompt")}</p>`,

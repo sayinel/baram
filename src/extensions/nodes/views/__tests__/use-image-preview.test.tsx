@@ -18,11 +18,21 @@ vi.mock("../../../../ipc/thumbnail", () => ({
     photoThumbnail(path, maxPx) as Promise<string>,
 }));
 
-const { originalImageUrl, useImagePreview } =
+const { originalImagePath, originalImageUrl, useImagePreview } =
   await import("../use-image-preview");
 const { _resetThumbCache, PREVIEW_MAX_PX } =
   await import("../../../../utils/journal/photo-thumbnail");
 const { useEditorStore } = await import("../../../../stores/editor/editor");
+const { useContextStore } = await import("../../../../stores/context/context");
+
+const VAULT = {
+  addedAt: 0,
+  color: "",
+  contextType: "vault" as const,
+  id: "ctx-v",
+  label: "vault",
+  path: "/vault",
+};
 
 const TAB = {
   contextId: "",
@@ -39,6 +49,7 @@ describe("useImagePreview", () => {
     photoThumbnail.mockReset();
     photoThumbnail.mockResolvedValue("/cache/thumbnails/preview.jpg");
     useEditorStore.setState({ activeTabId: TAB.id, tabs: [TAB] });
+    useContextStore.setState({ contexts: [VAULT] });
   });
 
   test("asks for a preview at the shared size, resolved against the file's directory", async () => {
@@ -100,6 +111,56 @@ describe("useImagePreview", () => {
     expect(data.result.current).toBe("data:image/png;base64,AAAA");
 
     expect(photoThumbnail).not.toHaveBeenCalled();
+  });
+
+  // Rust refuses a path with a `..` segment before it reads (`validate_path`), and the
+  // fallback's asset URL is refused for the same reason — so a note one folder below its
+  // images painted every `../assets/…` image broken. What fails this: `absolutePathOf`
+  // joining without resolving the dot segments.
+  test("asks for the preview — and the tiles — by a path with `..` resolved", async () => {
+    const raw = "../../assets/figures/a.png";
+    renderHook(() => useImagePreview(raw));
+
+    await waitFor(() =>
+      expect(photoThumbnail).toHaveBeenCalledWith(
+        "/vault/journal/daily/assets/figures/a.png",
+        PREVIEW_MAX_PX,
+      ),
+    );
+    expect(originalImagePath(raw)).toBe(
+      "/vault/journal/daily/assets/figures/a.png",
+    );
+  });
+
+  // Past the note's context the path keeps its `..`, so the preview asks only by a path
+  // Rust refuses (`validate_path`), as before. What fails this: resolving without the
+  // context root (`activeMediaRoot`).
+  test("keeps `..` that climbs past the note's vault, so the backend refuses it as before", async () => {
+    const raw = "../../../../../Library/x.png";
+    renderHook(() => useImagePreview(raw));
+
+    await waitFor(() =>
+      expect(photoThumbnail).toHaveBeenCalledWith(
+        "/vault/journal/daily/2025/08/../../../../../Library/x.png",
+        PREVIEW_MAX_PX,
+      ),
+    );
+    expect(originalImagePath(raw)).toBe(
+      "/vault/journal/daily/2025/08/../../../../../Library/x.png",
+    );
+  });
+
+  test("its fallback for a `..` path is the resolved original, the same as originalImageUrl", async () => {
+    photoThumbnail.mockRejectedValue("썸네일을 만들 수 없는 이미지입니다");
+    const raw = "../assets/diagram.svg";
+    const { result } = renderHook(() => useImagePreview(raw));
+
+    await waitFor(() =>
+      expect(result.current).toBe(
+        "asset://localhost//vault/journal/daily/2025/assets/diagram.svg",
+      ),
+    );
+    expect(result.current).toBe(originalImageUrl(raw));
   });
 
   test("an absolute path needs no active tab", async () => {

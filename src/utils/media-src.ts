@@ -9,7 +9,16 @@
 // 딸려 들어온다 — 탭 기준 경로 해석이 필요하면 `./active-file-dir`를 쓸 것.
 import { convertFileSrc } from "@tauri-apps/api/core";
 
-import { isImageFile } from "./path-utils";
+import {
+  foldAsciiCase,
+  hasDriveLetter,
+  isDescendantPath,
+  isImageFile,
+  isUnderRoot,
+  openablePath,
+  stripTrailingSeparators,
+  toPosixPath,
+} from "./path-utils";
 
 export type MediaKind = "image" | "video-embed" | "video-file";
 
@@ -120,15 +129,72 @@ export function isRemoteOrData(src: string): boolean {
 }
 
 /**
+ * `path` 가 `root` 이거나 그 아래인가 — `localMediaPath` 가 `..` 를 어디까지 풀지. Windows 경로
+ * (드라이브 문자)는 `/` 로 바꾸고 ASCII 대소문자를 접어 비교한다 — `owningDirectoryContext` 가 그
+ * root 를 고른 것과 같은 규칙이다. 그 밖의 경로는 `isDescendantPath` 로 본다: Unix 에서 `\` 는
+ * 이름의 글자라 `/v/vault\x` 는 `/v/vault` 아래가 아니라 그 옆 폴더다(issue 595). 어느 separator
+ * 든 경계로 받는 `isUnderRoot` 로 보면 `../../vault\x/a.png` 가 그 옆 폴더로 풀린다.
+ */
+export function isWithinMediaRoot(path: string, root: string): boolean {
+  if (hasDriveLetter(path) || hasDriveLetter(root)) {
+    const candidate = toPosixPath(path);
+    const base = stripTrailingSeparators(toPosixPath(root));
+    return (
+      foldAsciiCase(candidate) === foldAsciiCase(base) ||
+      isUnderRoot(candidate, base, true)
+    );
+  }
+  return path === stripTrailingSeparators(root) || isDescendantPath(path, root);
+}
+
+/**
+ * 로컬 미디어 src 가 가리키는 파일의 경로. 빈 src · 원격 URL · data URI(`isRemoteOrData`)와, 상대
+ * 경로인데 기준 `baseDir` 가 없으면 null.
+ *
+ * - 절대 경로(`/…`)는 적힌 그대로다 — 노트가 그 경로를 처음부터 그대로 쓸 수 있었으니 풀어도 닿는
+ *   곳이 늘지 않고, `normalizePath` 는 Windows 가 UNC 로 읽는 `//server/share` 를 `/server/share` 로
+ *   바꾼다.
+ * - 상대 경로는 `baseDir` 에 붙인 뒤 `.` · `..` 를 푼다(`openablePath` — `normalizePath` 는 `/` 로만
+ *   나눠 Windows 경로의 `..` 가 드라이브까지 지운다). 푼 경로가 `rootDir` 와 같거나 그 아래가 아니면
+ *   풀지 않고 붙인 글자 그대로 돌려준다. `rootDir` 가 null 이면 `baseDir` 가 그 끝이다.
+ *
+ * ‼️ 푸는 이유: `..` 성분이 든 경로는 아무것도 읽지 못한다. asset 프로토콜은 읽기 전에 거부하고
+ * (tauri `SafePathBuf`, 로그 "cannot traverse directory"), 썸네일 · 타일 명령은 `validate_path`
+ * (`src-tauri/src/fs/mod.rs`)에서 거부한다. 그래서 노트보다 위 폴더의 그림을 `../assets/a.png` 로
+ * 부르는 문서는 경로가 맞는데도 이미지가 깨져 보였다.
+ *
+ * ‼️ `rootDir` 에서 멈추는 이유: 풀지 않던 때 `..` 경로는 어디에도 닿지 않았다. 끝없이 풀면 공유받은
+ * 노트가 사용자 이름을 몰라도 `../../../Library/Application Support/…` 로 asset scope 의 정적 항목
+ * `$APPDATA/**`(`tauri.conf.json`)에 닿고, HTML 내보내기는 그 바이트를 data URI 로 문서에 넣는다
+ * (`convertImagesToDataURIs`). 호출자는 `rootDir` 로 `mediaRootOf`(active-file-dir.ts)를 넘긴다.
+ * 그 밖으로 나가는 경로는 `..` 가 남은 글자로 돌려주므로 전처럼 위 두 관문이 거부한다.
+ */
+export function localMediaPath(
+  src: string,
+  baseDir: null | string,
+  rootDir: null | string,
+): null | string {
+  if (!src || isRemoteOrData(src)) return null;
+  if (src.startsWith("/")) return src;
+  if (!baseDir) return null;
+  const joined = `${baseDir}/${src}`;
+  const resolved = openablePath(joined);
+  return isWithinMediaRoot(resolved, rootDir ?? baseDir) ? resolved : joined;
+}
+
+/**
  * Tauri 웹뷰용 src 해석 (§296). 이미지·동영상이 공유한다.
  *  - 원격 URL과 data URI는 통과
- *  - 로컬 경로(절대·상대)는 `asset:` 프로토콜로. 상대경로는 `baseDir` 기준
+ *  - 로컬 경로(절대·상대)는 `asset:` 프로토콜로. 경로는 `localMediaPath` 가 정한다 — 상대경로는
+ *    `baseDir` 기준이고 `rootDir` 안에서 `.` · `..` 를 푼다. 기준이 없는 상대경로는 적힌 그대로 넘긴다
  */
-export function resolveMediaSrc(src: string, baseDir: null | string): string {
+export function resolveMediaSrc(
+  src: string,
+  baseDir: null | string,
+  rootDir: null | string,
+): string {
   if (!src || isRemoteOrData(src)) return src;
-  const absolutePath =
-    src.startsWith("/") || !baseDir ? src : `${baseDir}/${src}`;
-  return convertFileSrc(absolutePath);
+  return convertFileSrc(localMediaPath(src, baseDir, rootDir) ?? src);
 }
 
 /**
@@ -137,7 +203,7 @@ export function resolveMediaSrc(src: string, baseDir: null | string): string {
  * ‼️ `.trim()`이 없으면 `clip.mp4 `(뒤 공백)의 확장자가 `"mp4 "`가 되어 동영상이
  * image로 분류된다 (§294 M6). `![](<clip.mp4 >)`로, 그리고 공백으로 끝나는 macOS
  * 파일명으로 실제로 들어온다. 자르는 건 **분류**에서만이다 — `resolveMediaSrc`는
- * 원문 경로를 그대로 넘겨야 그 파일을 실제로 찾는다.
+ * 이름의 글자를 자르지 않고 넘겨야 그 파일을 실제로 찾는다.
  */
 function extensionOf(src: string): null | string {
   const path = src.trim().split("#")[0].split("?")[0];

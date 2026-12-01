@@ -52,10 +52,14 @@ const URL_ATTRS = ["poster", "src"] as const;
  *
  * 여러 번 불러도 안전하다(멱등). 호출부가 매 렌더마다 부르기 때문에 그 성질이
  * 필요하다 — 이유는 html-block-view.tsx의 `useLayoutEffect` 주석에 있다.
+ *
+ * `baseDir` · `mediaRoot` 는 DOM 의 `root` 와 다른 것이다 — 상대경로의 기준과 `..` 가 올라갈
+ * 끝으로, `resolveMediaSrc` 에 그대로 넘긴다.
  */
 export function resolveMediaSrcsIn(
   root: ParentNode,
   baseDir: null | string,
+  mediaRoot: null | string,
 ): void {
   for (const attr of URL_ATTRS) {
     for (const el of root.querySelectorAll(`[${attr}]`)) {
@@ -75,7 +79,7 @@ export function resolveMediaSrcsIn(
       if (!value || isRemoteOrData(value) || value.startsWith("asset:")) {
         continue;
       }
-      el.setAttribute(attr, resolveMediaSrc(value, baseDir));
+      el.setAttribute(attr, resolveMediaSrc(value, baseDir, mediaRoot));
     }
   }
 }

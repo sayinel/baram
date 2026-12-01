@@ -15,6 +15,7 @@ vi.mock("../../stores/editor/editor", () => ({
   },
 }));
 
+import { useContextStore } from "../../stores/context/context";
 import {
   captureEditorHTML,
   generateStandaloneHTML,
@@ -355,6 +356,38 @@ describe("captureEditorHTML — video src rewriting for HTML export (§294)", ()
     // would have produced "clip.mp4" here — playable only by accident, when
     // the file happens to sit directly in assets/ next to the document.
     expect(html).toContain('src="media/sub/clip.mp4"');
+  });
+
+  // The editor resolves `../media/clip.mp4` inside the note's vault before it builds the asset
+  // URL (`localMediaPath`), so the URL carries `/vault/media/clip.mp4`. Written back as it is,
+  // that path puts the exporting user's folders into a document meant to be shared. What
+  // fails this: relativizing against the document's own directory only.
+  it("writes a video elsewhere in the document's vault relative, with `..`", async () => {
+    useContextStore.setState({
+      contexts: [
+        {
+          addedAt: 0,
+          color: "",
+          contextType: "vault",
+          id: "ctx-v",
+          label: "vault",
+          path: "/vault",
+        },
+      ],
+    });
+    try {
+      const inVault = await captureEditorHTML(
+        mockEditor(videoDom(`${assetUrl("/vault/media/clip.mp4")}#t=0.1`)),
+      );
+      expect(inVault).toContain('src="../media/clip.mp4"');
+
+      const outside = await captureEditorHTML(
+        mockEditor(videoDom(`${assetUrl("/Users/other/clip.mp4")}#t=0.1`)),
+      );
+      expect(outside).toContain('src="/Users/other/clip.mp4"');
+    } finally {
+      useContextStore.setState({ contexts: [] });
+    }
   });
 
   it("leaves an out-of-tree absolute path absolute rather than reducing it to a basename", async () => {

@@ -2,9 +2,9 @@
 // what an export cannot play: image data URIs, video paths, provider embeds,
 // and the shared hover/resize/caption chrome every media node view carries.
 
-import { activeFileDir } from "../active-file-dir";
-import { isRemoteOrData } from "../media-src";
-import { relativeToRoot } from "../path-utils";
+import { activeFileDir, activeMediaRoot } from "../active-file-dir";
+import { isRemoteOrData, isWithinMediaRoot } from "../media-src";
+import { getRelativePath, relativeToRoot, toPosixPath } from "../path-utils";
 
 const ASSET_URL_PREFIXES = [
   "http://asset.localhost/",
@@ -71,12 +71,25 @@ export function resolveVideoSources(clone: HTMLElement, forPdf: boolean): void {
       // under it — `assets/clip.mp4` stays `assets/clip.mp4`, and a nested
       // `media/sub/clip.mp4` keeps its full relative form, not just its
       // basename (an earlier version threw the folder away here entirely).
-      // An out-of-tree absolute path (the user typed one elsewhere, or there
-      // is no active document) is left absolute rather than reduced to a
-      // basename — an absolute path still resolves on this machine, while a
-      // bare basename resolves nowhere.
+      // A file outside that directory but inside the document's context
+      // (`mediaRootOf`) is written relative too, with `..`: the editor
+      // resolves a `../media/clip.mp4` to its absolute path before it makes
+      // the asset URL (`localMediaPath`), and writing that path back out
+      // would put `/Users/<name>/…` into a document meant to be shared — the
+      // leak the §301 ruling below rejected. An absolute path the user typed
+      // to a file in the context is written the same way.
+      // An absolute path outside the context (the user typed one elsewhere,
+      // or there is no active document) is left absolute rather than reduced
+      // to a basename — an absolute path still resolves on this machine,
+      // while a bare basename resolves nowhere.
       const baseDir = activeFileDir();
-      const relative = baseDir ? relativeToRoot(abs, baseDir) : null;
+      const mediaRoot = activeMediaRoot();
+      const relative = baseDir
+        ? (relativeToRoot(abs, baseDir) ??
+          (mediaRoot !== null && isWithinMediaRoot(abs, mediaRoot)
+            ? getRelativePath(toPosixPath(baseDir), toPosixPath(abs))
+            : null))
+        : null;
       el.setAttribute("src", relative ?? abs);
     } else if (src.includes("#")) {
       // §294 fix (M4 nit): a remote (non-asset) video keeps the

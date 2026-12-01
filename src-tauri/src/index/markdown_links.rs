@@ -38,7 +38,12 @@ const OPTIONS: Options = Options::ENABLE_TABLES
 ///   vault — and from the note's folder otherwise; it names a file whose path equals one of
 ///   those, or equals it once folded (`foldName`);
 /// - an image or a video `![a](x)` (`resolveMediaSrc` in `src/utils/media-src.ts`): `x` as
-///   written, unless it is an `http(s)://` or `data:` address, read the same two ways;
+///   written, unless it is an `http(s)://` or `data:` address, read the same two ways. This
+///   reads more than the editor loads: the editor keeps an absolute `x` as written and
+///   resolves a relative one's `.` and `..` only while it stays inside the note's vault or
+///   folder context, or its own folder when none holds it (`localMediaPath`), leaving the
+///   rest with a `..` that nothing reads — so a rename may report a note whose image never
+///   loaded;
 /// - an HTML media tag's `src` or `poster` (`html_media::media_sources`, which says which
 ///   tags and how they are read): by the image rule — `resolveMediaSrcsIn` resolves them
 ///   with `resolveMediaSrc`.
