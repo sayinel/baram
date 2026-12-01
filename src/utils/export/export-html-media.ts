@@ -3,40 +3,65 @@
 // and the shared hover/resize/caption chrome every media node view carries.
 
 import { activeFileDir, activeMediaRoot } from "../active-file-dir";
+import { PREVIEW_MAX_PX } from "../journal/photo-thumbnail";
 import { isRemoteOrData, isWithinMediaRoot } from "../media-src";
 import { getRelativePath, relativeToRoot, toPosixPath } from "../path-utils";
+import {
+  ASSET_URL_PREFIXES,
+  assetUrlPath,
+  type ExportImageScope,
+  readScopedImage,
+} from "./export-html-image-policy";
 
-const ASSET_URL_PREFIXES = [
-  "http://asset.localhost/",
-  "https://asset.localhost/",
-  "asset://localhost/",
-];
-
-/** Convert Tauri asset URLs on cloned `<img>` elements to base64 data URIs. */
+/**
+ * Inline every local image of the cloned DOM — every `<img>` an image view
+ * registered an original for (`originals`, from `imageOriginalsOf`), and every
+ * other `<img>` whose src is an `asset://` URL — as a data URI read through the
+ * export's image boundary (export-html-image-policy.ts). Replace each one the
+ * boundary refuses or cannot read by its alt text. Returns how many were
+ * replaced. Remote and `data:` images are left as they are.
+ *
+ * A registered image is judged by its ORIGINAL and exported at the size the
+ * editor drew it (`PREVIEW_MAX_PX`): what its `src` names is a preview, which
+ * for a large image is a thumbnail-cache file outside every vault. Judging
+ * that URL would refuse every large photo; reading it would trust a path no
+ * one checked. An unregistered image — an HTML block's — is judged by the path
+ * its `src` names, and exported as that file.
+ *
+ * ‼️ No bytes come from `fetch(asset://…)`: that serves whatever the asset
+ * scope allows — among others `$APPDATA/**`, the thumbnail cache, the plugin
+ * folders, every registered context — after resolving symlinks, so a symlink
+ * inside a shared vault inlined files from outside it. A refused image does not
+ * keep its asset URL either: the URL spells the exporting user's absolute path.
+ */
 export async function convertImagesToDataURIs(
   clone: HTMLElement,
-  dom: HTMLElement,
-): Promise<void> {
+  scope: ExportImageScope | null,
+  originals: ReadonlyMap<Element, string>,
+): Promise<number> {
+  let leftOut = 0;
+  const leaveOut = (img: HTMLImageElement) => {
+    replaceWithAltText(img);
+    leftOut++;
+  };
   // Issue 793: a few at a time. All at once held every image's bytes and its base64 copy
   // in memory together — hundreds of photos for a journal export.
   const jobs: (() => Promise<void>)[] = [];
   for (const img of clone.querySelectorAll("img")) {
-    const src = img.getAttribute("src") || "";
-    if (
-      src.startsWith("http://asset.localhost/") ||
-      src.startsWith("https://asset.localhost/") ||
-      src.startsWith("asset://localhost/")
-    ) {
-      const originalImg = dom.querySelector(
-        `img[src="${CSS.escape(src)}"]`,
-      ) as HTMLImageElement | null;
-      const fetchUrl = originalImg?.src || src;
-      jobs.push(() =>
-        imageToDataURI(fetchUrl).then((dataUri) => {
-          img.setAttribute("src", dataUri);
-        }),
-      );
+    const original = originals.get(img);
+    const path = original ?? assetUrlPath(img.getAttribute("src") || "");
+    if (path === undefined) continue;
+    if (path === null) {
+      leaveOut(img);
+      continue;
     }
+    const maxPx = original === undefined ? undefined : PREVIEW_MAX_PX;
+    jobs.push(() =>
+      readScopedImage(path, scope, maxPx).then((image) => {
+        if (image === null) leaveOut(img);
+        else img.setAttribute("src", image.dataUri);
+      }),
+    );
   }
   let next = 0;
   const worker = async () => {
@@ -45,6 +70,7 @@ export async function convertImagesToDataURIs(
   await Promise.all(
     Array.from({ length: IMAGE_CONVERSION_CONCURRENCY }, worker),
   );
+  return leftOut;
 }
 
 /** How many images `convertImagesToDataURIs` reads at once. */
@@ -222,20 +248,21 @@ function captionFor(el: Element): Element | null {
   );
 }
 
-/** Convert an image URL to a base64 data URI */
-async function imageToDataURI(src: string): Promise<string> {
-  try {
-    const response = await fetch(src);
-    const blob = await response.blob();
-    return new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result as string);
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return src; // fallback to original URL
+/**
+ * An image the export may not inline, as its alt text — the Pandoc route's
+ * stand-in too (issue 545). No alt text, no stand-in: the image is removed,
+ * and a figure keeps its caption.
+ */
+function replaceWithAltText(img: HTMLImageElement): void {
+  const alt = img.getAttribute("alt") ?? "";
+  if (alt.trim() === "") {
+    img.remove();
+    return;
   }
+  const span = img.ownerDocument.createElement("span");
+  span.className = "export-image-alt";
+  span.textContent = alt;
+  img.replaceWith(span);
 }
 
 /**

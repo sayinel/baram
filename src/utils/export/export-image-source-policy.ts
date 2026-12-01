@@ -86,6 +86,24 @@ export function relativeScope(
   };
 }
 
+/**
+ * §5.12: does the absolute `path` lead inside the scope — `..` collapsed,
+ * backslashes read as separators, judged by the scope's case rule? The
+ * HTML/PDF route asks this of an image's original path, which is already a
+ * file path (decoded), so nothing is decoded here. A relative path is not a
+ * file of this context. A UNC path (`\\server\share\…`) is judged like any other
+ * absolute path: a vault on a network share spells every image that way, and
+ * the root spells it the same (both lose the leading pair of separators to
+ * `toPosixPath`). The backend's canonical check is the boundary.
+ */
+export function pathLeadsInsideScope(
+  path: string,
+  scope: RelativeScope,
+): boolean {
+  if (!isAbsolutePath(path)) return false;
+  return inScope(toPosixPath(path), scope);
+}
+
 /** Is `target` the scope's root or inside it, by the scope's own case rule? */
 function inScope(target: string, scope: RelativeScope): boolean {
   const same = scope.caseInsensitive

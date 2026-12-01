@@ -548,6 +548,22 @@
       "description": "Pandoc 확장 내보내기 (Word, LaTeX, EPUB, RST)"
     },
     {
+      "name": "read_export_image",
+      "input": {
+        "source": "string",
+        "documentPath": "string",
+        "documentContextId": "string",
+        "maxPx": "number?"
+      },
+      "output": "ExportImage",
+      "module": "export",
+      "spec": "§5.12",
+      "phase": 3,
+      "milestone": "M10",
+      "status": "implemented",
+      "description": "HTML·PDF 내보내기가 인라인할 로컬 이미지 하나를 data URI 로 — 원본이 문서의 vault·폴더(혼자 연 파일은 그 폴더) canonical 경계 안이고 asset:// 가 내주는 이미지일 때만. maxPx 를 주면 에디터가 그리는 썸네일 계층을 읽는다"
+    },
+    {
       "name": "run_custom_export",
       "input": {
         "command": "string",

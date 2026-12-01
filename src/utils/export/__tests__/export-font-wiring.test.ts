@@ -10,7 +10,7 @@
 // 바뀌거나 bodyFont/codeFont가 뒤바뀌어도 기존 498개 테스트가 전부 초록이었을
 // 것이다.
 //
-// captureEditorHTML은 통짜로 스텁한다 — 이 파일의 관심사는 "옵션이 어디로
+// captureEditorExport는 통짜로 스텁한다 — 이 파일의 관심사는 "옵션이 어디로
 // 흘러가는가"이지 DOM 캡처가 아니다(그건 이미 export-html.test.ts가 본다).
 // 그 대신 generateStandaloneHTML은 실제 구현을 그대로 쓴다 — export.ts가 실제로
 // 부르는 것과 같은 함수여야, 이 테스트가 "옵션이 조립기까지 닿는다"를 진짜로
@@ -29,17 +29,20 @@ vi.mock("../../../ipc/invoke", async (importOriginal) => ({
 }));
 vi.mock("../export-html", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../export-html")>()),
-  captureEditorHTML: vi.fn(async () => "<p>hello</p>"),
+  captureEditorExport: vi.fn(async () => ({
+    html: "<p>hello</p>",
+    images: { leftOut: 0, scoped: true },
+  })),
 }));
 
 import { exportBinaryFile, exportPdf } from "../../../ipc/invoke";
 import { BUILT_IN_THEMES } from "../../../types/theme";
 import { bundledFont } from "../../font/bundled-fonts";
 import { exportAsHTML, exportAsPDF } from "../export";
-import { captureEditorHTML } from "../export-html";
+import { captureEditorExport } from "../export-html";
 import { buildCodeBlockExport } from "../export-html-code-block";
 
-// captureEditorHTML is stubbed above, so the editor's own content never
+// captureEditorExport is stubbed above, so the editor's own content never
 // matters to this file — only the options bag does. The one exception is the
 // code-block journey at the bottom, which overrides the stub for one call.
 const fakeEditor = {} as unknown as Editor;
@@ -216,7 +219,10 @@ describe("the code font reaches an exported code block (§353 review I1)", () =>
       lineNumbers: null,
       style: "default",
     });
-    vi.mocked(captureEditorHTML).mockResolvedValueOnce(block.outerHTML);
+    vi.mocked(captureEditorExport).mockResolvedValueOnce({
+      html: block.outerHTML,
+      images: { leftOut: 0, scoped: true },
+    });
 
     await exportAsHTML(fakeEditor, "t", { bodyFont: "", codeFont: "D2Coding" });
 

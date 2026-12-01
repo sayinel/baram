@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type {
   ExportFormat,
+  ExportImage,
   ExportOptions,
   PandocAsset,
   PandocImageRequest,
@@ -51,6 +52,28 @@ export async function exportPandoc(
   request: ExportPandocRequest,
 ): Promise<void> {
   return invoke<void>("export_pandoc", { ...request });
+}
+
+/**
+ * §5.12 — one local image an HTML or PDF export inlines, as a data URI.
+ * `source` is the ORIGINAL file's absolute path; the backend accepts it only
+ * inside the export image root of the context `documentContextId` names, and
+ * only an image `asset://` would serve. With `maxPx` it reads the thumbnail
+ * rendition of that size the editor draws. Every refusal rejects with one
+ * message (src-tauri/src/export/html_images.rs).
+ */
+export async function readExportImage(
+  source: string,
+  documentPath: string,
+  documentContextId: string,
+  maxPx?: number,
+): Promise<ExportImage> {
+  return invoke<ExportImage>("read_export_image", {
+    documentContextId,
+    documentPath,
+    maxPx,
+    source,
+  });
 }
 
 // §5.10 PDF export via headless Chrome

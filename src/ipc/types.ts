@@ -82,6 +82,13 @@ export interface DiffStats {
 // §3.2 Export types
 export type ExportFormat = "html" | "pdf";
 
+/** §5.12 — what `read_export_image` gives for one local image (src-tauri/src/export/html_images.rs). */
+export interface ExportImage {
+  dataUri: string;
+  /** The bytes are the original file, not a thumbnail-cache rendition of it. */
+  original: boolean;
+}
+
 export interface ExportOptions {
   includeYaml?: boolean;
   theme?: string;

@@ -177,10 +177,9 @@ export function ExportDialog({ editor }: ExportDialogProps) {
   // §362 — the palette `tokens` carries, resolved here rather than in
   // export.ts: the palette specifically arrives at exportAsHTML/exportAsPDF
   // as an argument, not a store read (0091 final review MEDIUM-1 — not "the
-  // HTML/PDF path is store-free": that path reads `codeBlockLineNumbers` in
-  // `captureEditorHTML`; `locale` is read by `exportWithPandoc`, a sibling
-  // entry point this dialog also calls, not by the HTML/PDF path. `export.ts`'s
-  // `FontExportOptions` doc holds the enumeration.). Mirrors ThemeEditor.tsx's `resolvedTheme`
+  // HTML/PDF path is store-free": that path reads `codeBlockLineNumbers` and
+  // the open contexts in `captureEditorExport`, and `locale` once the export
+  // went through. `export.ts`'s `FontExportOptions` doc names those reads.). Mirrors ThemeEditor.tsx's `resolvedTheme`
   // lookup — but NOT `restorePreview`'s call to `appliedThemeMode` below: that
   // function also fixes `data-theme` when nothing resolves (Baram Default,
   // an unresolved id), because the cascade still needs a mode to draw
@@ -261,6 +260,11 @@ export function ExportDialog({ editor }: ExportDialogProps) {
     if (!editor || exporting) return;
     setExporting(true);
     setErrorMsg(null);
+    // issue 545 · §5.12: an export reads local images only from the note's
+    // own vault or folder; an unsaved note has none, and its local images
+    // become alt text.
+    const documentPath =
+      tabs.find((t) => t.id === activeTabId)?.filePath || null;
     try {
       if (exportFormat === "html") {
         await exportAsHTML(editor, title, {
@@ -268,6 +272,7 @@ export function ExportDialog({ editor }: ExportDialogProps) {
           activeThemeMode: resolvedMode,
           bodyFont: fontFamily,
           codeFont: codeFontFamily,
+          documentPath,
           embedFonts,
           themeInExport,
         });
@@ -279,17 +284,14 @@ export function ExportDialog({ editor }: ExportDialogProps) {
           scale: scale / 100,
           bodyFont: fontFamily,
           codeFont: codeFontFamily,
+          documentPath,
           themeInExport,
         });
       } else if (exportFormat === "notion") {
         await exportForNotion(editor, title);
       } else if (isPandocFormat(exportFormat)) {
-        // issue 545: relative images resolve against the document's own
-        // directory; an unsaved document has none, and its relative images
-        // become alt text.
-        const activeTab = tabs.find((t) => t.id === activeTabId);
         await exportWithPandoc(editor, title, exportFormat, {
-          documentPath: activeTab?.filePath || null,
+          documentPath,
           pandocPath: pandocInfo?.path || pandocPath || undefined,
           referenceDoc:
             exportFormat === "docx" ? wordTemplatePath || undefined : undefined,

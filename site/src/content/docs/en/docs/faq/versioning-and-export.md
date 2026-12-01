@@ -94,7 +94,7 @@ It automatically converts Baram-specific markdown syntax that Notion can't impor
 
 ### Are images included in exports?
 
-Images referenced by URL are included in HTML exports as links. For PDF exports, images are rendered via the system print engine.
+HTML and PDF carry the note's images from this computer inside the file, as long as they live inside the note's vault or folder; any other image becomes its alt text, and a notice says how many were left out ([Images in HTML and PDF](/en/docs/export/#images-in-html-and-pdf)). Images from a web address stay web addresses. Word and EPUB follow a similar rule of their own, described under [Pandoc Formats](/en/docs/export/#pandoc-formats-word-latex-epub-rst).
 
 ---
 

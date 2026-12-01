@@ -1,9 +1,12 @@
 import type { CodeBlockInfo } from "./export-html-code-block";
+import type { ExportImageReport } from "./export-html-image-policy";
 // §5.12 HTML Export — Standalone HTML document generator
 import type { Editor } from "@tiptap/core";
 
 import { withVirtualizationSuspendedAsync } from "../../extensions/plugins/viewport-virtualize";
+import { useContextStore } from "../../stores/context/context";
 import { useSettingsStore } from "../../stores/settings/store";
+import { imageOriginalsOf } from "../image-originals";
 import { isAuthoredMarkup } from "./export-authored-markup";
 import { exportFontVariables } from "./export-font-embed";
 import { settleHeavyBlocks } from "./export-heavy-blocks";
@@ -19,6 +22,7 @@ import {
   collectCodeBlockInfo,
   escapeHTML,
 } from "./export-html-code-block";
+import { exportImageScope, readScopedImage } from "./export-html-image-policy";
 import { stripDisallowedLinkHrefs } from "./export-html-links";
 import {
   convertImagesToDataURIs,
@@ -35,12 +39,25 @@ import { embedJournalPhotos, photoCellsOf } from "./export-journal-photos";
 
 export interface CaptureEditorHTMLOptions {
   /**
+   * §5.12: the saved note's absolute path, or null for a note never saved.
+   * Local images are inlined only from the vault or folder that holds it — or
+   * the folder of a note opened on its own (export-html-image-policy.ts).
+   * Omitted means no scope: every local image becomes its alt text.
+   */
+  documentPath?: null | string;
+  /**
    * §301: PDF rendering can never play video — a headless-Chrome print of a
    * `<video>` element is an inert box with no poster frame, worse than
    * useless. When true, every video (local file AND provider embed) is
    * replaced with a plain link to its resolved src instead of `controls`.
    */
   forPdf?: boolean;
+}
+
+/** The cleaned editor HTML, and what the image policy left out of it (§5.12). */
+export interface CapturedEditor {
+  html: string;
+  images: ExportImageReport;
 }
 
 export interface ExportHTMLOptions {
@@ -90,7 +107,22 @@ export async function captureEditorHTML(
   editor: Editor,
   options?: CaptureEditorHTMLOptions,
 ): Promise<string> {
+  return (await captureEditorExport(editor, options)).html;
+}
+
+/**
+ * `captureEditorHTML`, with the count of images the policy left out — what
+ * the export entry points (export.ts) tell the user about.
+ */
+export async function captureEditorExport(
+  editor: Editor,
+  options?: CaptureEditorHTMLOptions,
+): Promise<CapturedEditor> {
   const forPdf = options?.forPdf ?? false;
+  const imageScope = exportImageScope(
+    options?.documentPath ?? null,
+    useContextStore.getState().contexts,
+  );
   const dom = editor.view.dom;
 
   // ── Wake the deferred blocks, then collect + clone ────────────────
@@ -111,7 +143,7 @@ export async function captureEditorHTML(
   //
   // getComputedStyle() only works on elements in the live DOM, so the code
   // blocks' syntax colours are collected here, before the clone.
-  const { clone, codeBlockInfos, photoCells, pluginBlocks } =
+  const { clone, codeBlockInfos, imageOriginals, photoCells, pluginBlocks } =
     await withVirtualizationSuspendedAsync(async () => {
       const unsettled = await settleHeavyBlocks(dom);
       if (unsettled.length > 0) {
@@ -185,7 +217,8 @@ export async function captureEditorHTML(
       return {
         clone,
         codeBlockInfos: infos,
-        // In the cloning task: the pairing holds only while the two trees are identical.
+        // In the cloning task: each pairing holds only while the two trees are identical.
+        imageOriginals: imageOriginalsOf(dom, clone),
         photoCells: photoCellsOf(dom, clone),
         pluginBlocks,
       };
@@ -195,14 +228,20 @@ export async function captureEditorHTML(
 
   // Before the general conversion: the photos it embeds are already data URIs, which
   // that pass leaves alone.
-  const photos = await embedJournalPhotos(photoCells);
+  // §5.12: every local image's bytes come through the export's image boundary — the
+  // photos' and, below, the `<img>`s' (export-html-image-policy.ts).
+  const photos = await embedJournalPhotos(photoCells, (path, px) =>
+    readScopedImage(path, imageScope, px),
+  );
   if (photos.fallback > 0) {
     // Same reason as the warning above: a degraded export should not pass for a whole one.
     console.warn(
-      `[export] ${photos.fallback} of ${photoCells.length} journal photo(s) were exported as their names: unreadable, or past the deadline`,
+      `[export] ${photos.fallback} of ${photoCells.length} journal photo(s) were exported as their names: outside the note's vault or folder, unreadable, or past the deadline`,
     );
   }
-  await convertImagesToDataURIs(clone, dom);
+  const leftOut =
+    photos.refused +
+    (await convertImagesToDataURIs(clone, imageScope, imageOriginals));
   resolveVideoSources(clone, forPdf);
   resolveVideoEmbeds(clone, forPdf);
   stripMediaChrome(clone);
@@ -267,7 +306,10 @@ export async function captureEditorHTML(
   // markup is read out. Pinned by export-link-policy.test.tsx.
   stripDisallowedLinkHrefs(clone);
 
-  return clone.innerHTML;
+  return {
+    html: clone.innerHTML,
+    images: { leftOut, scoped: imageScope !== null },
+  };
 }
 
 /**
@@ -283,15 +325,29 @@ export async function captureEditorHTML(
  * it or the file is edited by hand afterwards.
  *
  * Deliberately narrow. No `default-src`: the page relies on inline `<style>`,
- * `style=""` on image wrappers, `data:` images and fonts, remote/file images —
+ * `style=""` on image wrappers, `data:` images and fonts, and remote images —
  * and the same file is what headless Chrome prints for PDF, so a broad policy
  * would be a silent regression there. `object-src 'none'` matches what the
  * HTML-block sanitizer already strips; `base-uri 'none'` because nothing
  * emits a `<base>`. Delivered as `<meta>`, which CSP permits for these
  * directives, right after the charset declaration (the HTML spec wants the
  * encoding first) and before anything the policy governs.
+ *
+ * §5.12: `img-src data: http: https:` is the last gate of the image boundary
+ * (export-html-image-policy.ts), for the loads no pass over the DOM sees. PDF
+ * is printed from a temporary `file://` page (`generate_pdf`), so any image
+ * reference left in the markup that names a local path is read by Chrome and
+ * drawn into the PDF: a `srcset` (an HTML block keeps it unresolved), a CSS
+ * `url()`, an SVG `<image href>`, whatever a plugin block's shadow root holds.
+ * Measured on Chrome 158 printing a `file://` page: all four of those drew a
+ * local file without this directive and drew nothing with it, while a `data:`
+ * image still drew. Every image an export means to show is `data:` (inlined)
+ * or remote, so nothing it means to show is lost. In the HTML file such a path
+ * was never part of what the export carries: it names a file on whichever
+ * machine opens the page.
  */
-const EXPORT_CSP = "script-src 'none'; object-src 'none'; base-uri 'none'";
+const EXPORT_CSP =
+  "script-src 'none'; object-src 'none'; base-uri 'none'; img-src data: http: https:";
 
 /**
  * Generate a standalone HTML document from editor HTML output.

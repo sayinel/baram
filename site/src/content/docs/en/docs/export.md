@@ -13,6 +13,10 @@ Generates clean, self-contained HTML with inline styles. The exported file inclu
 
 Creates a print-ready PDF via the system print dialog. Supports customization of paper size (A4 / Letter), margins, and layout.
 
+## Images in HTML and PDF
+
+HTML and PDF carry the note's images from this computer inside the file, so the file can travel on its own; a large image is carried at the size the editor shows it (the editor scales a photo it can read down to 2048 pixels on its longer side). They carry only images that live inside the vault or folder the note belongs to — the narrowest one you have open that contains it — or, for a note opened on its own, inside the folder the note sits in. Any other image is replaced by its alt text (a photo in a journal photo gallery, by its file name), including one reached through a symbolic link that leads out of that vault or folder; so is a file that is not an image or cannot be read, and an image whose carried copy would be larger than 64 MB. A notice tells you how many images were left out this way. A note that has never been saved has no folder, so none of its images from this computer are carried. Images from a web address stay web addresses, as in the editor. Printing a PDF does not let the print engine open an image file on this computer either: every image in a PDF is one the export carried, or one from a web address.
+
 ## Fonts
 
 HTML and PDF carry the fonts you chose in **Settings > Editor**. The Markdown-based formats

@@ -1,6 +1,6 @@
 ---
 title: "버전 관리와 내보내기"
-sourceHash: "4888379d7da6"
+sourceHash: "8a7ae509e9a9"
 ---
 
 ## 버전 히스토리 (파일 스냅샷)
@@ -95,7 +95,7 @@ Notion이 바로 가져올 수 없는 Baram 고유 마크다운 문법을 자동
 
 ### 내보낼 때 이미지가 포함되나요?
 
-URL로 참조한 이미지는 HTML 내보내기에 링크로 포함됩니다. PDF 내보내기에서는 시스템 인쇄 엔진이 이미지를 렌더합니다.
+HTML과 PDF는 이 컴퓨터에 있는 노트의 이미지를, 노트의 vault나 폴더 안에 있는 한 파일 안에 담습니다. 그 밖의 이미지는 대체 텍스트로 바뀌고, 몇 개가 빠졌는지 알림이 알려 줍니다([HTML과 PDF의 이미지](/ko/docs/export/#html과-pdf의-이미지)). 웹 주소의 이미지는 웹 주소로 남습니다. Word와 EPUB은 그 나름의 비슷한 규칙을 따르며, [Pandoc 형식](/ko/docs/export/#pandoc-형식-word-latex-epub-rst)에 적혀 있습니다.
 
 ---
 

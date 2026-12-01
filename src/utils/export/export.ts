@@ -19,10 +19,11 @@ import { helpDocUrl } from "../help-urls";
 import { logger } from "../logger";
 import { buildFontFaceCSS } from "./export-font-embed";
 import {
-  captureEditorHTML,
+  captureEditorExport,
   generateStandaloneHTML,
   needsKatexStylesheet,
 } from "./export-html";
+import { exportImageNotice } from "./export-html-image-policy";
 import { stripDisallowedMarkdownLinks } from "./export-markdown-links";
 import { themeTokensBlock } from "./export-theme-tokens";
 import { rewriteMermaidForPandoc } from "./mermaid-export-assets";
@@ -35,24 +36,33 @@ import { resolveZettelLinksForExport } from "./zettel-link-resolve";
  * §353 — the user's chosen fonts, read by the caller and passed through as
  * arguments here, rather than by this module reading the store itself.
  *
- * ‼️ That does NOT make this module store-free. Measured over this file's
- * transitive value-import closure (131 files; `import type` excluded; stores
- * recorded, not descended), `useSettingsStore` is read at exactly two sites.
- * One IS on the HTML/PDF path: `captureEditorHTML` (`export-html.ts`) reads
- * `codeBlockLineNumbers`, and both `exportAsHTML` and `exportAsPDF` call it.
- * The other is NOT: `exportWithPandoc`, below, reads `locale`, and neither
- * HTML/PDF entry point reaches it. What IS true, and what §362's two
- * citations of this comment mean: fonts and the theme palette arrive at
- * `exportAsHTML`/`exportAsPDF` as arguments from the caller (`ExportDialog`),
- * not from a third read here.
+ * ‼️ That does NOT make this module store-free. The HTML/PDF path reads
+ * stores, among them: `captureEditorExport` (`export-html.ts`) reads
+ * `codeBlockLineNumbers` from the settings store and, for the image boundary
+ * (§5.12), the open contexts from the context store; `showImageNotice`, below,
+ * reads `locale` once an export went through, and all three of
+ * `exportAsHTML`, `exportAsPDF` and `exportWithPandoc` call it. What IS true,
+ * and what §362's two citations of this comment mean: fonts and the theme
+ * palette arrive at `exportAsHTML`/`exportAsPDF` as arguments from the caller
+ * (`ExportDialog`), not from a store read here.
  */
 export interface FontExportOptions {
   bodyFont?: string;
   codeFont?: string;
 }
 
+/**
+ * §5.12 — the note being exported. Not a font option, but the one other
+ * argument both HTML/PDF entry points take from the dialog, like the fonts.
+ */
+export interface DocumentExportOptions {
+  /** The saved note's absolute path, or null when never saved: its local
+   *  images are inlined only from its own vault or folder. */
+  documentPath?: null | string;
+}
+
 export interface HTMLExportOptions
-  extends FontExportOptions, ThemeExportOptions {
+  extends DocumentExportOptions, FontExportOptions, ThemeExportOptions {
   /**
    * Embed the bundled faces as data URIs (§353). Off by default: ~2.7MB of
    * base64 for the body face alone is not something every export should pay
@@ -177,7 +187,9 @@ export async function exportAsHTML(
     options?.activeTheme,
     options?.activeThemeMode,
   );
-  const editorHTML = await captureEditorHTML(editor);
+  const { html: editorHTML, images } = await captureEditorExport(editor, {
+    documentPath: options?.documentPath ?? null,
+  });
   const htmlOptions: ExportHTMLOptions = {
     bodyFont,
     codeFont,
@@ -194,6 +206,7 @@ export async function exportAsHTML(
   if (!path) return; // user cancelled
 
   await exportBinaryFile(path, Array.from(new TextEncoder().encode(html)));
+  showImageNotice((locale) => exportImageNotice(images, locale));
 }
 
 /**
@@ -204,13 +217,17 @@ export async function exportAsHTML(
 export async function exportAsPDF(
   editor: Editor,
   title: string,
-  options?: FontExportOptions & PdfOptions & ThemeExportOptions,
+  options?: DocumentExportOptions &
+    FontExportOptions &
+    PdfOptions &
+    ThemeExportOptions,
 ): Promise<void> {
   const {
     activeTheme,
     activeThemeMode,
     bodyFont = "",
     codeFont = "",
+    documentPath = null,
     themeInExport = "default",
     ...pdfOptions
   } = options ?? {};
@@ -228,7 +245,10 @@ export async function exportAsPDF(
   );
   // §301 fix (I4): PDF can never play video — captureEditorHTML replaces it
   // with a link instead of leaving an inert `<video>`.
-  const editorHTML = await captureEditorHTML(editor, { forPdf: true });
+  const { html: editorHTML, images } = await captureEditorExport(editor, {
+    documentPath,
+    forPdf: true,
+  });
   const htmlOptions: ExportHTMLOptions = {
     bodyFont,
     codeFont,
@@ -245,6 +265,7 @@ export async function exportAsPDF(
   if (!path) return; // user cancelled
 
   await exportPdf(html, path, pdfOptions);
+  showImageNotice((locale) => exportImageNotice(images, locale));
 }
 
 /**
@@ -334,20 +355,26 @@ export async function exportWithPandoc(
     pandocPath: options?.pandocPath,
     referenceDoc: options?.referenceDoc,
   });
-  // issue 545: an image left out is not an error — the export went through
-  // without it — but it is not nothing either. Say how many, and why — and
-  // where the rest is written up: the action is also what gives the toast
-  // the longer, hover-held lifetime a two-sentence notice needs.
+  showImageNotice((locale) => imagePolicyNotice(prepared, locale));
+}
+
+/**
+ * issue 545 · §5.12: an image left out is not an error — the export went
+ * through without it — but it is not nothing either. Say how many, and why —
+ * and where the rest is written up: the action is also what gives the toast
+ * the longer, hover-held lifetime a two-sentence notice needs. Called once
+ * the export went through; `notice` gives null when nothing was left out.
+ */
+function showImageNotice(notice: (locale: Locale) => null | string): void {
   const locale = useSettingsStore.getState().locale as Locale;
-  const notice = imagePolicyNotice(prepared, locale);
-  if (notice !== null) {
-    useUIStore.getState().showToast(notice, "warning", undefined, {
-      label: t("export.imageNotice.learnMore", locale),
-      onClick: () => {
-        openUrl(helpDocUrl("export", locale)).catch((e) =>
-          logger.error("[Baram Export] help page", e),
-        );
-      },
-    });
-  }
+  const text = notice(locale);
+  if (text === null) return;
+  useUIStore.getState().showToast(text, "warning", undefined, {
+    label: t("export.imageNotice.learnMore", locale),
+    onClick: () => {
+      openUrl(helpDocUrl("export", locale)).catch((e) =>
+        logger.error("[Baram Export] help page", e),
+      );
+    },
+  });
 }

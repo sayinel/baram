@@ -116,6 +116,7 @@
     "allow-preview-task-field-line",
     "allow-preview-task-state-line",
     "allow-preview-task-tag-line",
+    "allow-read-export-image",
     "allow-read-file",
     "allow-read-media-data-url",
     "allow-refresh-index",

@@ -45,8 +45,9 @@ pub struct PandocImageRequest {
 }
 
 /// Largest image the export will embed — a guard against a request that
-/// names a device or a multi-gigabyte file, not a format limit.
-const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+/// names a device or a multi-gigabyte file, not a format limit. The HTML/PDF
+/// route holds each image to the same cap (`html_images.rs`).
+pub(super) const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Where `source`, written in a document in `document_dir`, points BEFORE the
 /// boundary check: percent-decoded (pandoc decodes a local image destination
@@ -196,20 +197,19 @@ const O_NONBLOCK: i32 = 0x0004;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
 const O_NONBLOCK: i32 = 0x0800;
 
-/// Copy `canonical` — a path that has already been resolved — to `dest`,
-/// copying at most `budget` bytes. What the path IS is judged before the
-/// open: a directory, a FIFO, a socket or a device is a broken link
-/// (`Ok(None)`, nothing to copy — and a FIFO must not be opened at all, or
-/// the export hangs until something writes to it); a symlink is a refusal,
-/// since `canonicalize` resolved every link and one standing here now means
-/// the path was swapped under the check. The file is then opened once and
-/// read through that handle: `fstat` on the handle must again say regular
-/// file, and match the path's own entry (same device and inode where the
-/// platform has them), or the swap happened between the two — refused
-/// either way. `Err` is a refusal: a swap, or more bytes than `budget`
-/// allows (judged on what is read, not on a size reported earlier).
-fn copy_regular_file(canonical: &Path, dest: &Path, budget: u64) -> Result<Option<u64>, String> {
-    use std::io::Read;
+/// Open `canonical` — a path that has already been resolved — for reading,
+/// once, and return the handle with the length `fstat` gave it. What the path
+/// IS is judged before the open: a directory, a FIFO, a socket or a device is
+/// a broken link (`Ok(None)`, nothing to read — and a FIFO must not be opened
+/// at all, or the export hangs until something writes to it); a symlink is a
+/// refusal, since `canonicalize` resolved every link and one standing here now
+/// means the path was swapped under the check. `fstat` on the handle must
+/// again say regular file, and match the path's own entry (same device and
+/// inode where the platform has them), or the swap happened between the two —
+/// refused either way. The caller reads through the handle it is given, never
+/// by the path again. Both exports that read images call this: the Pandoc
+/// staging below and the HTML/PDF route (`html_images.rs`).
+pub(super) fn open_regular_file(canonical: &Path) -> Result<Option<(std::fs::File, u64)>, String> {
     let swapped = || "the path changed while it was being read".to_string();
     let Ok(entry) = std::fs::symlink_metadata(canonical) else {
         return Ok(None);
@@ -251,6 +251,18 @@ fn copy_regular_file(canonical: &Path, dest: &Path, budget: u64) -> Result<Optio
             return Err(swapped());
         }
     }
+    Ok(Some((file, opened.len())))
+}
+
+/// Copy `canonical` to `dest` through the one handle `open_regular_file`
+/// checked, copying at most `budget` bytes. `Ok(None)` is a broken link.
+/// `Err` is a refusal: a swap, or more bytes than `budget` allows (judged on
+/// what is read, not on a size reported earlier).
+fn copy_regular_file(canonical: &Path, dest: &Path, budget: u64) -> Result<Option<u64>, String> {
+    use std::io::Read;
+    let Some((file, len)) = open_regular_file(canonical)? else {
+        return Ok(None);
+    };
     let too_large = || {
         if budget < MAX_IMAGE_BYTES {
             format!(
@@ -261,7 +273,7 @@ fn copy_regular_file(canonical: &Path, dest: &Path, budget: u64) -> Result<Optio
             format!("larger than {} MiB", MAX_IMAGE_BYTES / (1024 * 1024))
         }
     };
-    if opened.len() > budget {
+    if len > budget {
         return Err(too_large());
     }
     let mut out = std::fs::File::create(dest).map_err(|e| e.to_string())?;

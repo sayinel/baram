@@ -165,8 +165,9 @@ export function isWithinMediaRoot(path: string, root: string): boolean {
  *
  * ‼️ `rootDir` 에서 멈추는 이유: 풀지 않던 때 `..` 경로는 어디에도 닿지 않았다. 끝없이 풀면 공유받은
  * 노트가 사용자 이름을 몰라도 `../../../Library/Application Support/…` 로 asset scope 의 정적 항목
- * `$APPDATA/**`(`tauri.conf.json`)에 닿고, HTML 내보내기는 그 바이트를 data URI 로 문서에 넣는다
- * (`convertImagesToDataURIs`). 호출자는 `rootDir` 로 `mediaRootOf`(active-file-dir.ts)를 넘긴다.
+ * `$APPDATA/**`(`tauri.conf.json`)에 닿아 에디터가 그 파일을 그린다(HTML 내보내기는 이제 따로 막는다 —
+ * 원본이 노트의 루트 밖이면 싣지 않는다, §5.12 `export-html-image-policy.ts`). 호출자는 `rootDir` 로
+ * `mediaRootOf`(active-file-dir.ts)를 넘긴다.
  * 그 밖으로 나가는 경로는 `..` 가 남은 글자로 돌려주므로 전처럼 위 두 관문이 거부한다.
  */
 export function localMediaPath(

@@ -7,6 +7,7 @@ import { Captions, Maximize2, Sparkles } from "lucide-react";
 import { ImageOriginalView } from "../../components/editor/ImageOriginalView";
 import { useTranslation } from "../../i18n/useTranslation";
 import { useFeatureFlags } from "../../stores/settings/features";
+import { registerImageOriginal } from "../../utils/image-originals";
 import { showNodeViewAIMenu } from "../../utils/nodeview-ai-menu";
 // §3.3 Image NodeView — edge-drag resize, caption editing, AI menu
 import { updateNodeAttributesWithVim } from "../plugins/vim/vim-keys";
@@ -37,6 +38,16 @@ export function ImageView({
   // §3.3 표시용 URL — 원본이 아니라 2048px 프리뷰다(그 이유는 use-image-preview.ts).
   // 준비되기 전에는 null이고, 그동안 <img>를 만들지 않는다.
   const src = useImagePreview(rawSrc);
+  // §5.12 그 <img> 가 어느 원본의 그림인지 내보내기에 알린다 — 프리뷰는 vault 밖 썸네일 캐시의
+  // 파일이라, 내보내기는 그 URL 이 아니라 원본을 판정한다(image-originals.ts). 원격 · data URI 는 null.
+  const originalPath = originalImagePath(rawSrc);
+  const registerOriginal = useCallback(
+    (img: HTMLImageElement | null) =>
+      img && originalPath !== null
+        ? registerImageOriginal(img, originalPath)
+        : undefined,
+    [originalPath],
+  );
 
   // §56d: Show caption placeholder for journal photo assets
   const isJournalAsset = /assets\/\d{4}-\d{2}\//.test(rawSrc);
@@ -129,6 +140,7 @@ export function ImageView({
             data-drag-handle=""
             draggable={false}
             loading="lazy"
+            ref={registerOriginal}
             src={src}
             title={title || undefined}
           />
@@ -224,7 +236,7 @@ export function ImageView({
         <ImageOriginalView
           alt={alt}
           onClose={() => setViewingOriginal(false)}
-          originalPath={originalImagePath(rawSrc)}
+          originalPath={originalPath}
           originalUrl={originalImageUrl(rawSrc)}
           previewUrl={src}
         />
