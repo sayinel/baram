@@ -5,7 +5,16 @@ import { useState } from "react";
 
 import type { MergeResult } from "../../ipc/types";
 
+import { useTranslation } from "../../i18n/useTranslation";
+
 type Choice = "both" | "external" | "local";
+
+/** The label of each side a conflict can be resolved to. */
+const CHOICE_LABEL_KEYS: Record<Choice, string> = {
+  both: "conflict.mergeView.both",
+  external: "conflict.mergeView.external",
+  local: "conflict.mergeView.local",
+};
 
 interface MergeViewProps {
   filePath: string;
@@ -20,6 +29,7 @@ export function MergeView({
   onApply,
   onCancel,
 }: MergeViewProps) {
+  const { t } = useTranslation();
   const [choices, setChoices] = useState<Record<number, Choice>>({});
 
   const conflictIndices = segments
@@ -58,17 +68,19 @@ export function MergeView({
     <div aria-modal="true" className="merge-overlay" role="dialog">
       <div className="merge-panel">
         <header className="merge-header">
-          <span className="merge-title">Merge — {filePath}</span>
+          <span className="merge-title">
+            {t("conflict.mergeView.title", { path: filePath })}
+          </span>
           <div className="merge-header-actions">
             <button
               className="merge-btn merge-btn-apply"
               disabled={!allResolved}
               onClick={() => onApply(buildMerged())}
             >
-              Apply Merge
+              {t("conflict.mergeView.apply")}
             </button>
             <button className="merge-btn" onClick={onCancel}>
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
         </header>
@@ -93,11 +105,7 @@ export function MergeView({
                             setChoices((prev) => ({ ...prev, [i]: c }))
                           }
                         >
-                          {c === "local"
-                            ? "내 것"
-                            : c === "external"
-                              ? "외부"
-                              : "둘 다"}
+                          {t(CHOICE_LABEL_KEYS[c])}
                         </button>
                       ))}
                     </div>

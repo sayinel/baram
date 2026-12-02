@@ -11,6 +11,7 @@ import {
   conflictAnswered,
   mergeConflictOnScreen,
 } from "../../hooks/conflict-turns";
+import { useTranslation } from "../../i18n/useTranslation";
 import { useUIStore } from "../../stores/ui/ui";
 import { basename } from "../../utils/path-utils";
 
@@ -33,8 +34,14 @@ export function ConflictModal({
   onKeepLocal,
   onMerge,
 }: ConflictModalProps) {
+  const { t } = useTranslation();
   const fileName = basename(filePath);
   const dialogRef = useRef<HTMLDivElement>(null);
+  // The file name is set in bold inside a translated sentence, and a translation may put it anywhere in
+  // that sentence, so the sentence is cut at its `{name}` placeholder rather than built around the name.
+  const [beforeName, afterName = ""] = t("conflict.dialog.modified").split(
+    "{name}",
+  );
 
   useEffect(() => {
     dialogRef.current?.focus();
@@ -54,31 +61,33 @@ export function ConflictModal({
           <TriangleAlert className="icon-inline" size="1em" />
         </div>
         <h2 className="conflict-modal-title" id="conflict-modal-title">
-          File Modified Externally
+          {t("conflict.dialog.title")}
         </h2>
         <p className="conflict-modal-message">
-          <strong>{fileName}</strong> has been modified externally.
+          {beforeName}
+          <strong>{fileName}</strong>
+          {afterName}
           <br />
-          You have unsaved edits. What would you like to do?
+          {t("conflict.dialog.question")}
         </p>
         <div className="conflict-modal-actions">
           <button
             className="conflict-modal-btn conflict-modal-btn-reload"
             onClick={firstClickOnly(onReload)}
           >
-            Reload External Changes
+            {t("conflict.dialog.reload")}
           </button>
           <button
             className="conflict-modal-btn conflict-modal-btn-keep"
             onClick={firstClickOnly(onKeepLocal)}
           >
-            Keep Local Edits
+            {t("conflict.dialog.keepLocal")}
           </button>
           <button
             className="conflict-modal-btn conflict-modal-btn-merge"
             onClick={firstClickOnly(onMerge)}
           >
-            Merge
+            {t("conflict.dialog.merge")}
           </button>
         </div>
       </div>

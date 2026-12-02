@@ -266,7 +266,7 @@ async function changeElsewhere(path: string, text: string) {
 }
 
 /** Merge from the conflict modal, take one side of the conflict, and apply. */
-async function mergeTaking(side: "내 것" | "외부", path = NOTE) {
+async function mergeTaking(side: "External" | "Mine", path = NOTE) {
   fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
   fireEvent.click(await screen.findByRole("button", { name: side }));
   fireEvent.click(screen.getByRole("button", { name: "Apply Merge" }));
@@ -356,7 +356,7 @@ describe("merging from the conflict modal", { timeout: 20000 }, () => {
     typeInto(editor, "x");
     await changeElsewhere(NOTE, NOTE_CHANGED);
 
-    await mergeTaking("내 것");
+    await mergeTaking("Mine");
 
     expect(mergeTexts).toHaveBeenCalledWith(
       NOTE_TEXT,
@@ -404,7 +404,7 @@ describe("merging from the conflict modal", { timeout: 20000 }, () => {
   it("writes the conflicted tab's side into its file, not the active tab's document", async () => {
     await backgroundConflict();
 
-    await mergeTaking("내 것");
+    await mergeTaking("Mine");
 
     expect(disk.get(NOTE)).toBe("# xNOTE\n\nnote body\n");
   });
@@ -414,7 +414,7 @@ describe("merging from the conflict modal", { timeout: 20000 }, () => {
   it("leaves the active tab's unsaved edit and its mark alone", async () => {
     await backgroundConflict();
 
-    await mergeTaking("외부");
+    await mergeTaking("External");
 
     expect(disk.get(NOTE)).toBe(NOTE_CHANGED);
     expect(serializeLiveDoc(editor)).toBe("# yOTHER\n\nother body\n");
@@ -428,7 +428,7 @@ describe("merging from the conflict modal", { timeout: 20000 }, () => {
   it("takes the conflicted tab's mark down, and the tab shows the merge when it comes back", async () => {
     await backgroundConflict();
 
-    await mergeTaking("외부");
+    await mergeTaking("External");
 
     expect(dirty("t1")).toBe(false);
     expect(useFileStore.getState().diskTexts.get(NOTE)).toBe(NOTE_CHANGED);
@@ -444,7 +444,7 @@ describe("merging from the conflict modal", { timeout: 20000 }, () => {
     failingWrites.add(NOTE);
 
     fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
-    fireEvent.click(await screen.findByRole("button", { name: "내 것" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mine" }));
     fireEvent.click(screen.getByRole("button", { name: "Apply Merge" }));
 
     await waitFor(() =>
@@ -461,7 +461,7 @@ describe("merging from the conflict modal", { timeout: 20000 }, () => {
   it("does not write a merge over a change made while the merge view was open", async () => {
     await backgroundConflict();
     fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
-    fireEvent.click(await screen.findByRole("button", { name: "내 것" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mine" }));
     await changeElsewhere(NOTE, "# NOTE\n\nchanged again\n");
 
     fireEvent.click(screen.getByRole("button", { name: "Apply Merge" }));
@@ -528,7 +528,7 @@ describe("merging from the conflict modal", { timeout: 20000 }, () => {
     });
     await changeElsewhere(COPY, "COPY elsewhere\n");
 
-    await mergeTaking("외부", COPY);
+    await mergeTaking("External", COPY);
 
     expect(mergeTexts).toHaveBeenCalledWith(
       COPY_TEXT,
@@ -552,7 +552,7 @@ describe("merging from the conflict modal", { timeout: 20000 }, () => {
     });
     await changeElsewhere(NOTE, NOTE_CHANGED);
 
-    await mergeTaking("내 것");
+    await mergeTaking("Mine");
 
     expect(mergeTexts.mock.calls[0][1]).toBe("");
     expect(disk.get(NOTE)).toBe("");
@@ -573,7 +573,7 @@ describe("merging from the conflict modal", { timeout: 20000 }, () => {
     typeInto(editor, "x");
     await changeElsewhere(NOTE, "# NOTE\r\n\r\nchanged elsewhere\r\n");
 
-    await mergeTaking("내 것");
+    await mergeTaking("Mine");
 
     expect(mergeTexts.mock.calls[0][1]).toBe("# xNOTE\n\nnote body\n");
     expect(disk.get(NOTE)).toBe("# xNOTE\r\n\r\nnote body\r\n");
@@ -607,7 +607,7 @@ describe("one conflict at a time", { timeout: 20000 }, () => {
   it("keeps a conflict that comes during a merge until the merge is written", async () => {
     await backgroundConflict();
     fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
-    fireEvent.click(await screen.findByRole("button", { name: "내 것" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mine" }));
     await changeElsewhere(OTHER, OTHER_CHANGED);
     expect(useUIStore.getState().conflictModal).toBeNull();
 
@@ -625,7 +625,7 @@ describe("one conflict at a time", { timeout: 20000 }, () => {
   it("asks again about the merged file first when its write fails", async () => {
     await backgroundConflict();
     fireEvent.click(await screen.findByRole("button", { name: "Merge" }));
-    fireEvent.click(await screen.findByRole("button", { name: "내 것" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mine" }));
     await changeElsewhere(OTHER, OTHER_CHANGED);
     failingWrites.add(NOTE);
 
@@ -771,7 +771,7 @@ describe("the base of the next merge", { timeout: 20000 }, () => {
     await changeElsewhere(NOTE, NOTE_CHANGED);
     expect(useUIStore.getState().conflictModal?.base).toBe("");
 
-    await mergeTaking("외부");
+    await mergeTaking("External");
 
     expect(mergeTexts).toHaveBeenCalledWith(
       "",
@@ -812,7 +812,7 @@ describe("the base of the next merge", { timeout: 20000 }, () => {
     await changeElsewhere(NOTE, NOTE_CHANGED);
     expect(useUIStore.getState().conflictModal?.base).toBeNull();
 
-    await mergeTaking("외부");
+    await mergeTaking("External");
 
     expect(mergeTexts).not.toHaveBeenCalled();
     expect(disk.get(NOTE)).toBe(NOTE_CHANGED);
