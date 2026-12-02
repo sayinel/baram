@@ -9,7 +9,9 @@ pub use copy_dir::{copy_dir_all, CopyDirReport};
 pub use walk_rules::{is_hidden_name, is_note_name, is_skipped_relative};
 
 use crate::commands::fs_cmd::FileEntry;
-use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{
+    event::ModifyKind, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher,
+};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::UNIX_EPOCH;
@@ -981,6 +983,14 @@ pub async fn extract_zip(zip_path: &str, output_dir: &str) -> Result<Vec<String>
     .map_err(|e| FsError::ReadError(std::io::Error::other(e.to_string())))?
 }
 
+/// issue 824: the watcher's config. `CORE` leaves out the access kinds notify's default adds
+/// (open, close). Nothing here reads them — `heard_for` answers them with nothing — and on Linux
+/// each is a queue entry, so the app's own reads (a build walks every note) pushed the queue
+/// toward overflow. A rescan notice (`EventKind::Other`) passes every mask.
+fn watcher_config() -> notify::Config {
+    notify::Config::default().with_event_kinds(EventKindMask::CORE)
+}
+
 /// 디렉토리 감시 시작 — notify crate 기반
 /// file:changed, file:created, file:deleted 이벤트를 프론트엔드로 emit
 ///
@@ -994,8 +1004,8 @@ pub fn start_watching(
     let path = path.to_string();
     let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
 
-    let mut watcher: RecommendedWatcher = Watcher::new(tx, notify::Config::default())
-        .map_err(|e| FsError::WatchError(e.to_string()))?;
+    let mut watcher: RecommendedWatcher =
+        Watcher::new(tx, watcher_config()).map_err(|e| FsError::WatchError(e.to_string()))?;
 
     watcher
         .watch(Path::new(&path), RecursiveMode::Recursive)
@@ -2327,6 +2337,16 @@ mod heard_tests {
     use super::*;
     use notify::event::{DataChange, RenameMode};
     use tempfile::TempDir;
+
+    /// issue 824: the watcher asks for no access events, and for every core kind. Fails if
+    /// `watcher_config` goes back to `Config::default()`, which adds `ACCESS_OPEN` and
+    /// `ACCESS_CLOSE`, or narrows the mask below `CORE`.
+    #[test]
+    fn the_watcher_asks_for_no_access_events_and_every_core_kind() {
+        let kinds = watcher_config().event_kinds();
+        assert!(!kinds.intersects(EventKindMask::ALL_ACCESS));
+        assert!(kinds.contains(EventKindMask::CORE));
+    }
 
     fn renamed() -> EventKind {
         EventKind::Modify(ModifyKind::Name(RenameMode::Any))
