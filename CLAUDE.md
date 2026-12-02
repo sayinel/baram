@@ -456,7 +456,7 @@ PR에서 rust skip이 허용되는 유일한 경우는 "rust 관련 경로를 �
     단일 파일 context 의 이미지 프리뷰(§56d/§329.2 #992), HTML 프리뷰의 `#fragment` 링크 · 스크롤 자리(§291 #1022 · #1024), 홈 화면
     New File 이 클릭 이벤트를 탭 제목으로 받던 결함(§3.6/§35 #991), 표 툴바 위치와 줌(§5.5 #979 · #980 · #981), 줄바꿈된 부모의 안내선과
     Bullet Threading(§5.1 #973 · #977 — 플러그인 2.1.2 · 2.1.3 은 앱과 따로 레지스트리로 게시), rustls 0.23.46(#975). 의존성으로는
-    notify 9(#1037)
+    notify 9(#1037). 릴리스 PR #1053
   - 🚧 미착수: Canvas, Agent Mode(§11.6), Knowledge Q&A(§11.4), 실시간 협업, E2E 스위트
 
 > 버전 번호는 추측하지 말 것 — `git tag --sort=-creatordate`와 `package.json`의 `version`이 출처다.
