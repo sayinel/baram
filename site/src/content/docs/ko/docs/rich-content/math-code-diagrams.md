@@ -1,6 +1,6 @@
 ---
 title: "수식, 코드, 다이어그램"
-sourceHash: "3328c18876cf"
+sourceHash: "c74b7334e48d"
 ---
 
 ## 수식 (KaTeX)
@@ -29,6 +29,8 @@ Baram은 코드 블록마다 완전한 CodeMirror 6 에디터를 넣습니다.
 
 - **지원 언어 21종**: C, C++, CSS, Go, HTML, Java, JavaScript, JSON, Kotlin, LaTeX, Markdown, PHP, Python, Ruby, Rust, Shell, SQL, Swift, TypeScript, XML, YAML
 - 블록 위쪽에 언어 선택 드롭다운
+- 블록 머리글 오른쪽 끝의 **코드 복사** 버튼 — 블록에 포인터를 올리면 보이고, 펜스를 뺀 코드만
+  클립보드에 복사합니다
 - 구문 강조
 - 언어는 성능을 위해 필요할 때 불러옵니다
 
