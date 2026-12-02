@@ -1,0 +1,220 @@
+// §393 issue 824 — a watch root that lost events becomes one `rescan_index` call per root, sent
+// before the paths and no sooner than the gap; a root whose rescan failed backs off on its own.
+// What would make each case fail is stated on it.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  VAULT_RESCAN_GAP_MS,
+  VAULT_SYNC_QUIET_MS,
+} from "../vault-change-batcher";
+import {
+  answer,
+  createVaultChangeBatcher,
+  heldSync,
+  settle,
+} from "./vault-change-batcher-harness";
+
+describe("createVaultChangeBatcher", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  describe("issue 824 a watch root that lost events is read again", () => {
+    // Fails if a rescan is not sent, is sent per request instead of per root, or goes after the
+    // paths (a path synced first would then be rebuilt over anyway, but the order is the contract:
+    // the rebuild reads the disk, the paths after it only confirm).
+    it("sends each root once after the quiet window, before the paths, and announces it", async () => {
+      const order: string[] = [];
+      const onSynced = vi.fn();
+      const rescan = vi.fn(async (root: string) => {
+        order.push(`rescan ${root}`);
+        return answer(["ctx-v"]);
+      });
+      const sync = vi.fn(async () => {
+        order.push("sync");
+        return answer([]);
+      });
+      const batcher = createVaultChangeBatcher({ onSynced, rescan, sync });
+      batcher.rescan("/v");
+      batcher.rescan("/v");
+      batcher.touch("/v/a.md", "changed");
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS - 1);
+      expect(order).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      await settle();
+      expect(order).toEqual(["rescan /v", "sync"]);
+      expect(onSynced).toHaveBeenCalledWith(answer(["ctx-v"]));
+    });
+
+    // Fails if a root asked for again within the gap is rescanned at once (a burst of loss
+    // reports would rebuild the vault every quiet window), or never.
+    it("rescans a root again no sooner than the gap after its last rescan", async () => {
+      const rescan = vi.fn(async () => answer([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      expect(rescan).toHaveBeenCalledTimes(1);
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(VAULT_RESCAN_GAP_MS - 1);
+      expect(rescan).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rescan).toHaveBeenCalledTimes(2);
+    });
+
+    // Fails if paths wait with a root that waits for its gap.
+    it("does not hold paths behind a root that waits for its gap", async () => {
+      const rescan = vi.fn(async () => answer([]));
+      const sync = vi.fn(async () => answer([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync,
+      });
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      batcher.rescan("/v");
+      batcher.touch("/v/a.md", "changed");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect(rescan).toHaveBeenCalledTimes(1);
+    });
+
+    // Fails if the gap timer wakes for a root whose gap has passed: a root first asked for
+    // while a sync is out would go when that sync settles, before its own quiet window ends.
+    it("lets a newly asked root wait for its quiet window when a sync settles", async () => {
+      const { calls, sync } = heldSync();
+      const rescan = vi.fn(async () => answer([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync,
+      });
+      batcher.touch("/v/a.md", "changed");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      batcher.rescan("/w");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS - 100);
+      calls[0].release(answer([]));
+      await settle();
+      // A timer the settled sync armed for this root would fire at once; give it the chance.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rescan).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(99);
+      expect(rescan).toHaveBeenCalledTimes(1);
+    });
+
+    // Fails if a clock set back since the last rescan holds the root until the clock catches up
+    // (an hour here) instead of counting the gap as passed.
+    it("does not hold a root when the clock was set back since its last rescan", async () => {
+      const rescan = vi.fn(async () => answer([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      expect(rescan).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() - 3_600_000);
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      expect(rescan).toHaveBeenCalledTimes(2);
+    });
+
+    // Fails if a failed rescan is dropped, or waits for its gap instead of the backoff.
+    it("retries a failed rescan after the backoff", async () => {
+      const rescan = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("boom"))
+        .mockResolvedValueOnce(answer([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      expect(rescan).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      expect(rescan).toHaveBeenCalledTimes(2);
+      expect(rescan).toHaveBeenLastCalledWith("/v");
+    });
+
+    // Fails if a failed rescan's backoff runs from when the call went out: one that took longer
+    // than the backoff to fail would be due at once, and no timer wakes for a root already due.
+    it("backs a failed rescan off from when it failed, however long the call took", async () => {
+      const q = VAULT_SYNC_QUIET_MS;
+      const fail: Array<(err: Error) => void> = [];
+      const rescan = vi
+        .fn()
+        .mockImplementationOnce(
+          () => new Promise((_, reject) => fail.push(reject)),
+        )
+        .mockResolvedValue(answer([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(3 * q); // out at q, still out at 3q
+      fail[0](new Error("watch /v again"));
+      await settle();
+      await vi.advanceTimersByTimeAsync(q - 1);
+      expect(rescan).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rescan).toHaveBeenCalledTimes(2);
+    });
+
+    // Fails if a failed rescan counts as a failed send: the paths would wait out the backoff of
+    // the root's failures (4000 ms after the fourth) instead of their own quiet window.
+    it("keeps the paths on their own timing while a root keeps failing", async () => {
+      const q = VAULT_SYNC_QUIET_MS;
+      const rescan = vi.fn().mockRejectedValue(new Error("watch /v again"));
+      const sync = vi.fn(async () => answer([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync,
+      });
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(8 * q); // failed at q, 2q, 4q and 8q
+      expect(rescan).toHaveBeenCalledTimes(4);
+      batcher.touch("/v/a.md", "changed");
+      await vi.advanceTimersByTimeAsync(q - 1);
+      expect(sync).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect(rescan).toHaveBeenCalledTimes(4);
+    });
+
+    // Fails if a failing root's wait does not double (the third call would come at 3q), or if a
+    // success does not end its backoff: asked again, it would go 2q after, not the gap.
+    it("doubles a failing root's wait and gives it the gap again once it succeeds", async () => {
+      const q = VAULT_SYNC_QUIET_MS;
+      const start = Date.now();
+      const at: number[] = [];
+      const rescan = vi.fn(async () => {
+        at.push(Date.now() - start);
+        if (at.length <= 2) throw new Error("watch /v again");
+        return answer([]);
+      });
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(4 * q);
+      expect(at).toEqual([q, 2 * q, 4 * q]);
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(VAULT_RESCAN_GAP_MS - 1);
+      expect(rescan).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(at.at(-1)).toBe(4 * q + VAULT_RESCAN_GAP_MS);
+    });
+  });
+});

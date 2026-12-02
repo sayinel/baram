@@ -4,9 +4,12 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { syncIndexPaths } = vi.hoisted(() => ({ syncIndexPaths: vi.fn() }));
+const { rescanIndex, syncIndexPaths } = vi.hoisted(() => ({
+  rescanIndex: vi.fn(),
+  syncIndexPaths: vi.fn(),
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
-vi.mock("../../ipc/invoke", () => ({ syncIndexPaths }));
+vi.mock("../../ipc/invoke", () => ({ rescanIndex, syncIndexPaths }));
 
 import { listen } from "@tauri-apps/api/event";
 
@@ -43,6 +46,7 @@ describe("useVaultChangeSync", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     handlers.clear();
+    rescanIndex.mockReset();
     syncIndexPaths.mockReset();
     vi.mocked(listen).mockImplementation(async (event, handler) => {
       handlers.set(event, handler as (e: { payload: unknown }) => void);
@@ -130,6 +134,7 @@ describe("useVaultChangeSync", () => {
       "file:changed",
       "file:created",
       "file:deleted",
+      "file:rescan",
     ]);
 
     act(() => {
@@ -187,7 +192,7 @@ describe("useVaultChangeSync", () => {
   it("stops listening on unmount", async () => {
     const { unmount } = renderHook(() => useVaultChangeSync());
     await flush();
-    expect(handlers.size).toBe(3);
+    expect(handlers.size).toBe(4);
     unmount();
     expect(handlers.size).toBe(0);
   });
@@ -208,12 +213,44 @@ describe("useVaultChangeSync", () => {
     unmount();
     resolvers.forEach((r) => r());
     await flush();
-    expect(resolvers).toHaveLength(3);
+    expect(resolvers).toHaveLength(4);
     expect(handlers.size).toBe(0);
   });
 
+  // issue 824: a watcher that lost events sends `file:rescan` with its root. Fails if the hook
+  // does not listen for it, or hands the batcher something other than the root: `rescanIndex`
+  // would not be called with "/v". The announcement half fails if a rescan's answer is not
+  // passed to `announce`.
+  it("rescans the root a watcher lost events under and publishes what it rebuilt", async () => {
+    rescanIndex.mockResolvedValue({
+      contexts: ["ctx-1"],
+      linksChanged: true,
+      notes: [],
+      treeChanged: true,
+    });
+    const published: string[] = [];
+    const stop = subscribeVaultChanges((id) => published.push(id));
+    try {
+      renderHook(() => useVaultChangeSync());
+      await flush();
+      act(() => {
+        handlers.get("file:rescan")?.({ payload: { root: "/v" } });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      });
+      await flush();
+    } finally {
+      stop();
+    }
+    expect(rescanIndex).toHaveBeenCalledTimes(1);
+    expect(rescanIndex).toHaveBeenCalledWith("/v");
+    expect(syncIndexPaths).not.toHaveBeenCalled();
+    expect(published).toEqual(["ctx-1"]);
+  });
+
   it("unlistens the registrations that succeeded when one listen rejects", async () => {
-    // Fails with `Promise.all`: the rejection leaves the two that registered listening.
+    // Fails with `Promise.all`: the rejection leaves the others, which registered, listening.
     vi.mocked(listen).mockImplementation(async (event, handler) => {
       if (event === "file:created") throw new Error("listen boom");
       handlers.set(event, handler as (e: { payload: unknown }) => void);

@@ -1,8 +1,10 @@
 // §393 Keep the link index in step with the vault, and announce `vault:changed` (spec 0072 §6).
 //
 // Hears the same three watcher events as `useFileWatcher` and `useTaskWatcher`, on its own (it
-// shares neither's state). Mounted in `useEditorFeatures`, which only the main window runs —
-// `AppRoot` routes a file-mode window to `FileEditorLayout` — so one window syncs.
+// shares neither's state), and `file:rescan` (issue 824), which only it hears: the watcher at a
+// root lost events, so that root is read again. Mounted in `useEditorFeatures`, which only the
+// main window runs — `AppRoot` routes a file-mode window to `FileEditorLayout` — so one window
+// syncs.
 import { useEffect } from "react";
 
 import { listen } from "@tauri-apps/api/event";
@@ -10,7 +12,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 
 import type { IndexSyncAnswer } from "../ipc/types";
 
-import { syncIndexPaths } from "../ipc/invoke";
+import { rescanIndex, syncIndexPaths } from "../ipc/invoke";
 import {
   announceNoteChanges,
   announceUnnamedNoteChanges,
@@ -27,6 +29,7 @@ export function useVaultChangeSync(): void {
   useEffect(() => {
     const batcher = createVaultChangeBatcher({
       onSynced: announce,
+      rescan: rescanIndex,
       sync: syncIndexPaths,
     });
     const hear =
@@ -39,6 +42,9 @@ export function useVaultChangeSync(): void {
         listen<{ path: string }>("file:changed", hear("changed")),
         listen<{ path: string }>("file:created", hear("created")),
         listen<{ path: string }>("file:deleted", hear("deleted")),
+        listen<{ root: string }>("file:rescan", (event) =>
+          batcher.rescan(event.payload.root),
+        ),
       ]);
       const fns = results.flatMap((r) =>
         r.status === "fulfilled" ? [r.value] : [],

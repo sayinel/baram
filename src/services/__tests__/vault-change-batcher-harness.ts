@@ -1,8 +1,20 @@
-// §393 — the fakes the batcher's test files share. Moved out of `vault-change-batcher.test.ts`
-// so the issue 824 rows can live in files of their own instead of growing it.
+// §393 — the fakes shared by the batcher's test files (`vault-change-batcher.test.ts`, its
+// `-retry` and `-rescan` siblings). Moved out of the first so the issue 824 rows could live in
+// their own files instead of growing it.
 import type { IndexSyncAnswer } from "../../ipc/types";
 
 import { vi } from "vitest";
+
+import {
+  createVaultChangeBatcher as createBatcher,
+  type VaultChangeBatcherOptions,
+} from "../vault-change-batcher";
+
+/** The batcher with a `rescan` the path tests never call. */
+export const createVaultChangeBatcher = (
+  options: Omit<VaultChangeBatcherOptions, "rescan"> &
+    Partial<Pick<VaultChangeBatcherOptions, "rescan">>,
+) => createBatcher({ rescan: vi.fn(), ...options });
 
 /** An answer naming `contexts`; the batcher passes `linksChanged` through without reading it. */
 export const answer = (contexts: string[]): IndexSyncAnswer => ({

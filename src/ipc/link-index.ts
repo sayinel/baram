@@ -70,6 +70,14 @@ export async function updateFileIndex(filePath: string): Promise<void> {
 }
 
 /**
+ * issue 824 The watcher at `root` lost events: watch `root` again on that watcher and rebuild
+ * every link index it could have fed. Answers like `syncIndexPaths`, naming the contexts rebuilt.
+ */
+export async function rescanIndex(root: string): Promise<IndexSyncAnswer> {
+  return invoke<IndexSyncAnswer>("rescan_index", { root });
+}
+
+/**
  * §393 Bring the link index up to date with watcher-reported paths (spec 0072 §5.4). Resolves with
  * the ids of the contexts whose reads may have changed — what `useVaultChangeSync` announces —
  * whether the link index changed, and which notes' text may have.

@@ -6,12 +6,16 @@ import type { IndexSyncAnswer } from "../../ipc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  createVaultChangeBatcher,
   VAULT_SYNC_MAX_WAIT_MS,
   VAULT_SYNC_QUIET_MS,
   VAULT_SYNC_RETRY_MAX_MS,
 } from "../vault-change-batcher";
-import { answer, heldSync, settle } from "./vault-change-batcher-harness";
+import {
+  answer,
+  createVaultChangeBatcher,
+  heldSync,
+  settle,
+} from "./vault-change-batcher-harness";
 
 /** A `sync` that fails or answers per call as `script` says, recording when each call came. */
 function scriptedSync(script: Array<"fail" | IndexSyncAnswer>) {
@@ -140,6 +144,37 @@ describe("createVaultChangeBatcher", () => {
       expect(sync).toHaveBeenCalledTimes(3);
     });
 
+    // Fails if a failed send leaves the gap timer armed: the root's gap, ending during the
+    // backoff (1700 ms), would send it and the failed path then instead of at the retry (2000 ms).
+    it("lets no gap timer cut the backoff short", async () => {
+      const q = VAULT_SYNC_QUIET_MS;
+      const rescan = vi.fn(async () => answer([]));
+      const sync = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("boom"))
+        .mockResolvedValue(answer([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        rescanGapMs: 1200,
+        sync,
+      });
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(q); // 500: /v goes out; its gap ends at 1700
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(q); // 1000: /v waits; the gap timer is set for 1700
+      batcher.touch("/v/a.md", "changed");
+      await vi.advanceTimersByTimeAsync(q); // 1500: a.md fails; the retry is at 2000
+      await settle();
+      expect(sync).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(q - 1); // 1999
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect(rescan).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1); // 2000
+      expect(sync).toHaveBeenCalledTimes(2);
+      expect(rescan).toHaveBeenCalledTimes(2);
+    });
+
     // Fails if the failed batch's paths are put back by overwriting rather than merging: a.md
     // was touched as created while the failed sync was out, so it must go out not changed-only.
     it("merges the failed paths with what was touched while they were out", async () => {
@@ -154,8 +189,24 @@ describe("createVaultChangeBatcher", () => {
       expect(calls[1].paths).toEqual([{ changedOnly: false, path: "/v/a.md" }]);
     });
 
-    // Fails if `dispose` leaves the retry timer armed: it would wake a dead batcher.
-    it("clears the retry timer on dispose", async () => {
+    // Fails if `dispose` leaves the retry or the gap timer armed: both would wake a dead batcher.
+    // Each of the two batchers holds one of them, and nothing else, when it is disposed.
+    it("clears the retry and the gap timers on dispose", async () => {
+      const waiting = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan: vi.fn(async () => answer([])),
+        sync: vi.fn(async () => answer([])),
+      });
+      waiting.rescan("/v");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      // Asked for again within its gap, with nothing else queued: the gap timer is left.
+      waiting.rescan("/v");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      await settle();
+      expect(vi.getTimerCount()).toBe(1);
+      waiting.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+
       const failing = createVaultChangeBatcher({
         onSynced: vi.fn(),
         sync: vi.fn().mockRejectedValue(new Error("boom")),
@@ -167,6 +218,31 @@ describe("createVaultChangeBatcher", () => {
       expect(vi.getTimerCount()).toBe(1);
       failing.dispose();
       expect(vi.getTimerCount()).toBe(0);
+    });
+
+    // Fails if a send that was mid-way when the batcher was disposed goes on to its next call:
+    // a remounted hook's batcher would then overlap with it.
+    it("starts no further call once disposed mid-send", async () => {
+      const held: Array<(a: IndexSyncAnswer) => void> = [];
+      const rescan = vi.fn(
+        () => new Promise<IndexSyncAnswer>((resolve) => held.push(resolve)),
+      );
+      const sync = vi.fn(async () => answer([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync,
+      });
+      batcher.rescan("/a");
+      batcher.rescan("/b");
+      batcher.touch("/a/x.md", "changed");
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      expect(rescan).toHaveBeenCalledTimes(1);
+      batcher.dispose();
+      held[0](answer([]));
+      await settle();
+      expect(rescan).toHaveBeenCalledTimes(1);
+      expect(sync).not.toHaveBeenCalled();
     });
 
     // Fails if a rejection that lands after `dispose` re-queues and arms a retry.

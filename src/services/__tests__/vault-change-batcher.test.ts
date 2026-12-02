@@ -1,14 +1,19 @@
 // §393 — WHEN the watcher's events become a `sync_index_paths` call, and when the result is
 // announced. What would make each case fail is stated on it. A failed send's retry is in
-// `vault-change-batcher-retry.test.ts`.
+// `vault-change-batcher-retry.test.ts`, a watch root's rescan in
+// `vault-change-batcher-rescan.test.ts`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  createVaultChangeBatcher,
   VAULT_SYNC_MAX_WAIT_MS,
   VAULT_SYNC_QUIET_MS,
 } from "../vault-change-batcher";
-import { answer, heldSync, settle } from "./vault-change-batcher-harness";
+import {
+  answer,
+  createVaultChangeBatcher,
+  heldSync,
+  settle,
+} from "./vault-change-batcher-harness";
 
 describe("createVaultChangeBatcher", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -124,6 +129,20 @@ describe("createVaultChangeBatcher", () => {
     batcher.dispose();
     await vi.advanceTimersByTimeAsync(VAULT_SYNC_MAX_WAIT_MS);
     expect(sync).not.toHaveBeenCalled();
+  });
+
+  it("arms no timer for a touch or a rescan after dispose", async () => {
+    // Fails if `touch` or `rescan` drops its `disposed` check: each would arm the quiet and max
+    // timers of a dead batcher.
+    const batcher = createVaultChangeBatcher({
+      onSynced: vi.fn(),
+      sync: heldSync().sync,
+    });
+    batcher.dispose();
+    batcher.touch("/v/a.md", "changed");
+    expect(vi.getTimerCount()).toBe(0);
+    batcher.rescan("/v");
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("does not announce a sync that resolves after dispose", async () => {
