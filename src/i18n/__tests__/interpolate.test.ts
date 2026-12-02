@@ -26,6 +26,17 @@ describe("t() interpolation", () => {
     expect(out).not.toContain("{date}");
   });
 
+  it("inserts a value as written, `$` patterns included", () => {
+    // A string replacement is not taken literally: `replaceAll` reads `$&` as the matched token,
+    // `$$` as one `$`, and `` $` `` / `$'` as the text around the match. A file name is a value
+    // that can hold any of them — the merge view's title names the file's path.
+    const path = "/v/a$&b$$c$`d$'e.md";
+
+    expect(t("conflict.mergeView.title", "en", { path })).toBe(
+      `Merge — ${path}`,
+    );
+  });
+
   it("leaves an unrelated brace token alone", () => {
     // Only the named params are substituted — an unknown token stays put
     // rather than being blanked, so a missing param is visible, not silent.
