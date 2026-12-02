@@ -1,7 +1,5 @@
 // §393 — WHEN the watcher's events become a `sync_index_paths` call, and when the result is
 // announced. What would make each case fail is stated on it.
-import type { IndexSyncAnswer } from "../../ipc/types";
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -9,34 +7,7 @@ import {
   VAULT_SYNC_MAX_WAIT_MS,
   VAULT_SYNC_QUIET_MS,
 } from "../vault-change-batcher";
-
-/** An answer naming `contexts`; the batcher passes `linksChanged` through without reading it. */
-const answer = (contexts: string[]): IndexSyncAnswer => ({
-  contexts,
-  linksChanged: false,
-  notes: [],
-  treeChanged: false,
-});
-
-/** A `sync` whose answer the test releases by hand. */
-function heldSync() {
-  const calls: Array<{
-    paths: unknown;
-    release: (answer: IndexSyncAnswer) => void;
-  }> = [];
-  const sync = vi.fn(
-    (paths: unknown) =>
-      new Promise<IndexSyncAnswer>((resolve) => {
-        calls.push({ paths, release: resolve });
-      }),
-  );
-  return { calls, sync };
-}
-
-/** Let resolved promises run their continuations (a few hops: `await`, `finally`, the next `send`). */
-const settle = async () => {
-  for (let i = 0; i < 5; i += 1) await Promise.resolve();
-};
+import { answer, heldSync, settle } from "./vault-change-batcher-harness";
 
 describe("createVaultChangeBatcher", () => {
   beforeEach(() => vi.useFakeTimers());
