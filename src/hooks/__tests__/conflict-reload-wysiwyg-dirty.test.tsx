@@ -141,7 +141,6 @@ function mountApp() {
     });
     useEditorEffects({
       editor: activeEditor,
-      editorStateCache: source.editorStateCache,
       inlineAI: {
         applyContent: vi.fn(),
         previewInsertAfterSelection: vi.fn(),
@@ -277,7 +276,6 @@ beforeEach(() => {
     conflictMerging: null,
     conflictModal: null,
     conflictsWaiting: [],
-    contentReloadVersion: 0,
   });
   useUIStore.getState().dismissToast();
   for (const id of ["t1", "t3", "t4"]) clearOriginalDoc(id);

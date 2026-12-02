@@ -177,12 +177,13 @@ function spliceMatchingLine(
 
 /**
  * issue 594: a rename rewrote `path` on disk — it is a REFERRER whose links
- * to a renamed file or block now spell the new name. Its open surfaces follow
- * the disk, but only if none of them holds unsaved work. A dirty or
+ * to a renamed file or block now spell the new name. §5.11 The search panel's
+ * replace calls this too, for each file it wrote. The file's open surfaces
+ * follow the disk, but only if none of them holds unsaved work. A dirty or
  * source-edited tab is left entirely alone — document, buffer and `openFiles`
- * snapshot (the close guard writes THAT for a background tab) — and the caller
- * tells the user. §3.6 The watcher's echo of the rewrite asks about such a tab
- * in the conflict modal (`use-file-watcher.ts`, #1031), and until that is
+ * snapshot (the close guard writes THAT for a background tab) — and the two
+ * rename callers say so in a toast. §3.6 The watcher's echo of the rewrite asks
+ * about such a tab in the conflict modal (`use-file-watcher.ts`, #1031), and until that is
  * answered the tab's auto-saves wait (`shouldDeferSave`) — unless one ran before
  * the echo was judged: that save writes the old name back, and the echo, no newer
  * than it, is dropped. Until then its links show the old name. Clean
@@ -204,7 +205,7 @@ export function syncCleanSurfacesAfterReferrerRewrite(
   );
   if (unsaved) {
     logger.warn(
-      "[referrer] a tab holds unsaved work; its links show the old name until it is reloaded:",
+      "[rewrite] a tab holds unsaved work; it was left without this rewrite:",
       path,
     );
     return false;

@@ -186,7 +186,11 @@ export function TagPanel() {
             `Renamed #${tag} → #${newTag} in ${result.filesModified} file${result.filesModified !== 1 ? "s" : ""} (${result.occurrencesReplaced} occurrence${result.occurrencesReplaced !== 1 ? "s" : ""})`,
           );
           await fetchTags();
-          useUIStore.getState().triggerContentReload();
+          // §3.6 Open tabs are left to the watcher. Each note the rename rewrote is the app's own
+          // write (`crate::fs::write_file` records it, #1031), and the watcher's report of it goes
+          // through `judgeChange` (use-file-watcher.ts): a tab with nothing unsaved follows the
+          // disk, and one with unsaved edits keeps them while the conflict modal asks. The panel
+          // cannot do this itself — the answer counts the notes it rewrote but does not name them.
         } catch (err) {
           logger.error("[TagPanel] rename_tag failed:", err);
           showNotification(`Failed to rename tag: ${err}`);

@@ -273,7 +273,6 @@ beforeEach(() => {
     ],
   });
   useTaskStore.getState().clear();
-  useUIStore.setState({ contentReloadVersion: 0 });
   useUIStore.getState().dismissToast();
   for (const id of ["t1", "t3", "t4", "t5"]) clearOriginalDoc(id);
 });

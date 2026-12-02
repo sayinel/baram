@@ -26,6 +26,7 @@ import { useFileStore } from "../../stores/file/file";
 import { useUIStore } from "../../stores/ui/ui";
 import { requestScroll } from "../../utils/editor/pending-scroll";
 import { logger } from "../../utils/logger";
+import { syncCleanSurfacesAfterReferrerRewrite } from "../../utils/tasks/sync-open-surfaces";
 import { extractFileNameFromPath } from "./backlink-utils";
 
 interface FileGroup {
@@ -223,6 +224,14 @@ export function GlobalSearch() {
   // starts there any more nothing is replaced, and when the lines moved, another match can start
   // there and is the one replaced. It is never text the query does not match, and the list is
   // searched again after every replace, whether or not it went through.
+  //
+  // §3.6 Each file written here, by this and by Replace All, is brought in line on the tabs that
+  // show it as a rename's rewrite of a linking note is (`syncCleanSurfacesAfterReferrerRewrite`),
+  // right after its write: a tab with nothing unsaved takes the new text, and one with unsaved
+  // edits keeps them while the watcher's report of the write asks about it in the conflict modal
+  // (`judgeChange`). The text replaced is the file store's copy, and the active tab's copy has
+  // none of the keystrokes since the tab was last saved or left (neither writes it), so the file
+  // written lacks them; the modal's Merge brings the two together.
   const handleReplace = useCallback(
     async (filePath: string, line: number, column: number) => {
       setReplacing(true);
@@ -240,17 +249,12 @@ export function GlobalSearch() {
         );
         if (newContent !== content) {
           await writeFile(filePath, newContent);
-          // Sync editor cache if file is open
-          if (cached !== undefined) {
-            useFileStore.getState().setFileContent(filePath, newContent);
-          }
+          syncCleanSurfacesAfterReferrerRewrite(filePath, newContent);
         }
       } catch (err) {
         logger.error("[GlobalSearch] Replace failed:", err);
         setReplaceError(String(err));
       } finally {
-        // Signal editor to reload content from file-store
-        useUIStore.getState().triggerContentReload();
         await doSearch(query);
         setReplacing(false);
       }
@@ -265,7 +269,7 @@ export function GlobalSearch() {
     setReplaceError(null);
     try {
       const groups = groupByFile(results);
-      const { openFiles, setFileContent } = useFileStore.getState();
+      const { openFiles } = useFileStore.getState();
 
       for (const group of groups) {
         const cached = openFiles.get(group.filePath);
@@ -280,19 +284,15 @@ export function GlobalSearch() {
         );
         if (newContent !== content) {
           await writeFile(group.filePath, newContent);
-          // Sync editor cache if file is open
-          if (cached !== undefined) {
-            setFileContent(group.filePath, newContent);
-          }
+          syncCleanSurfacesAfterReferrerRewrite(group.filePath, newContent);
         }
       }
     } catch (err) {
       logger.error("[GlobalSearch] Replace All failed:", err);
       setReplaceError(String(err));
     } finally {
-      // The files before one that failed are already written: reload and search again either
-      // way. Signal editor to reload content from file-store.
-      useUIStore.getState().triggerContentReload();
+      // The files before one that failed are already written, and their tabs brought in line:
+      // search again either way.
       await doSearch(query);
       setReplacing(false);
     }

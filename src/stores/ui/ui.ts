@@ -215,10 +215,6 @@ interface UIState {
    * (`hooks/conflict-turns.ts`).
    */
   conflictsWaiting: string[];
-  /** When true, cursor moves to end of document after reload (e.g. Quick Capture append) */
-  contentReloadCursorEnd: boolean;
-  /** Monotonic counter — incremented after Global Search Replace / Quick Capture to signal editor reload */
-  contentReloadVersion: number;
   /** Dismiss the transient toast */
   dismissToast: () => void;
   exportDialogOpen: boolean;
@@ -345,7 +341,6 @@ interface UIState {
   toggleTabBar: () => void;
   /** §315 주간 리뷰 화면 — 아젠다 헤더 버튼과 커맨드 팔레트가 연다 */
   toggleWeeklyReview: () => void;
-  triggerContentReload: (cursorEnd?: boolean) => void;
   /** §close-guard: Shared unsaved-changes modal request (null = closed) */
   unsavedModal: null | UnsavedModalRequest;
   vimStatus: null | VimStatus;
@@ -443,8 +438,6 @@ export const useUIStore = create<UIState>((set) => ({
   unsavedModal: null,
   vimStatus: null,
   pendingSearchHighlight: null,
-  contentReloadVersion: 0,
-  contentReloadCursorEnd: false,
   zettelTitleDialog: {
     open: false,
     onSubmit: null,
@@ -670,10 +663,4 @@ export const useUIStore = create<UIState>((set) => ({
 
   setPendingSearchHighlight: (pendingSearchHighlight) =>
     set({ pendingSearchHighlight }),
-
-  triggerContentReload: (cursorEnd?: boolean) =>
-    set((state) => ({
-      contentReloadVersion: state.contentReloadVersion + 1,
-      contentReloadCursorEnd: cursorEnd ?? false,
-    })),
 }));

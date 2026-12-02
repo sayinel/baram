@@ -37,7 +37,6 @@ import { makeTestEditor } from "../../__tests__/helpers/make-test-editor";
 import { useEditorStore } from "../../stores/editor/editor";
 import { useFileStore } from "../../stores/file/file";
 import { useSettingsStore } from "../../stores/settings/store";
-import { useUIStore } from "../../stores/ui/ui";
 import {
   clearOriginalDoc,
   isTabLoading,
@@ -212,7 +211,6 @@ beforeEach(() => {
       fileTab("t4", BIG),
     ],
   });
-  useUIStore.setState({ contentReloadVersion: 0 });
   for (const id of ["t1", "t2", "t3", "t4"]) clearOriginalDoc(id);
 });
 

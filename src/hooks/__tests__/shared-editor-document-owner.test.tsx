@@ -46,7 +46,6 @@ import { makeTestEditor } from "../../__tests__/helpers/make-test-editor";
 import { useEditorStore } from "../../stores/editor/editor";
 import { useFileStore } from "../../stores/file/file";
 import { useSettingsStore } from "../../stores/settings/store";
-import { useUIStore } from "../../stores/ui/ui";
 import {
   clearOriginalDoc,
   isTabLoading,
@@ -123,7 +122,6 @@ function mountApp() {
     });
     useEditorEffects({
       editor: activeEditor,
-      editorStateCache: source.editorStateCache,
       inlineAI: { applyContent: vi.fn(), previewInsertAfterSelection: vi.fn() },
       setFindReplaceMode: vi.fn(),
       setFindReplaceOpen: vi.fn(),
@@ -217,9 +215,6 @@ beforeEach(() => {
       fileTab("t4", PDF),
     ],
   });
-  // A mount runs the reload effect once if an earlier test left this above zero, and an app's first
-  // mount never does.
-  useUIStore.setState({ contentReloadVersion: 0 });
   for (const id of ["t1", "t2", "t3", "t4"]) clearOriginalDoc(id);
 });
 
@@ -256,19 +251,6 @@ describe("a reload reaches only the editor holding that tab's document", () => {
       expect(stale()).toEqual([]);
     },
   );
-
-  // What fails this: dropping the check from the global replace effect. It would empty the editor.
-  it("a global replace on a PDF tab leaves the shared document alone", async () => {
-    mountApp();
-    await installed("t1");
-    show("t4");
-
-    act(() => useUIStore.getState().triggerContentReload());
-    await settle(20);
-
-    expect(editor.state.doc.textContent).toContain("NOTE");
-    expect(stale()).toEqual([]);
-  });
 
   // What fails these: writing into a document still being filled. The rest of the load is then
   // appended behind a document that already has it, 70 blocks twice in a 301-block document.
@@ -489,12 +471,18 @@ describe("leaving a tab takes its name away", () => {
   };
 
   // What fails these: dropping `forgetLoadedTab` from the tab switch. The first would write the
-  // document from before the reload, which undoes a global replace on disk.
+  // document from before the replace, which undoes it on disk.
   it("a keystroke while a returning tab parses writes nothing from the document before it", async () => {
     mountApp();
     await installed("t1");
     show("t2");
-    act(() => useUIStore.getState().triggerContentReload());
+    // A global replace in the note behind the non-markdown tab (`GlobalSearch`): the tab, with
+    // nothing unsaved, is flagged, and comes back from the replaced text — parsed, not restored.
+    const replaced = "# NOTE\n\nreplaced body\n";
+    disk.set(NOTE, replaced);
+    act(() => {
+      syncCleanSurfacesAfterReferrerRewrite(NOTE, replaced);
+    });
     await settle(20);
     const open = holdParse();
     show("t1");
@@ -506,7 +494,7 @@ describe("leaving a tab takes its name away", () => {
     await settle(AUTO_SAVE_PASSED);
 
     // The keystroke lands in the document the editor still shows, and arms the returning tab's
-    // save. That save may write the tab's text — what the reload left, and what the parse is
+    // save. That save may write the tab's text — what the replace left, and what the parse is
     // installing (§3.6, `saveSource`) — but never the shown document with the keystroke in it.
     expect(
       written.filter(([path, text]) => path !== NOTE || text !== reloaded),
@@ -612,12 +600,16 @@ describe("leaving a tab takes its name away", () => {
     expect(written).toEqual([]);
   });
 
+  // Its cache is flagged (a rewrite while the tab was left, as a global replace makes) and its text is
+  // gone, behind a markdown tab: the shared editor holds that tab's document.
   it("a tab with neither text nor cache is not installed, and a keystroke writes nothing", async () => {
     mountApp();
     await installed("t1");
     show("t3");
     await installed("t3");
-    act(() => useUIStore.getState().triggerContentReload());
+    act(() => {
+      syncCleanSurfacesAfterReferrerRewrite(NOTE, "# NOTE\n\nreplaced body\n");
+    });
     await settle(20);
     act(() => useFileStore.getState().removeFileEntry(NOTE));
 

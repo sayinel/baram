@@ -210,7 +210,6 @@ function Surface() {
   });
   useEditorEffects({
     editor: activeEditor,
-    editorStateCache: source.editorStateCache,
     inlineAI,
     setFindReplaceMode: noop,
     setFindReplaceOpen: noop,
@@ -331,7 +330,6 @@ beforeEach(() => {
     conflictMerging: null,
     conflictModal: null,
     conflictsWaiting: [],
-    contentReloadVersion: 0,
   });
   for (const id of ["t1", "t2", "t3"]) clearOriginalDoc(id);
 });

@@ -191,12 +191,10 @@ function isDirty(tabId: string): boolean {
  */
 function mountApp() {
   const result = renderHook(() => {
-    const cacheRef = useRef(editorStateCache);
     useFileWatcher();
     useAutoSave(editor);
     useEditorEffects({
       editor,
-      editorStateCache: cacheRef,
       inlineAI: { applyContent: vi.fn(), previewInsertAfterSelection: vi.fn() },
       setFindReplaceMode: vi.fn(),
       setFindReplaceOpen: vi.fn(),

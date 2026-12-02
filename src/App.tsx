@@ -312,7 +312,6 @@ function App() {
   // §perf-large-file C3.5: use activeEditor so keep-alive tabs handle goto-position correctly
   useEditorEffects({
     editor: activeEditor,
-    editorStateCache,
     inlineAI,
     setFindReplaceMode,
     setFindReplaceOpen: routeFindReplaceOpen,
