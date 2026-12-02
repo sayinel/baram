@@ -12,8 +12,8 @@ use crate::context::ContextManager;
 use crate::index::service::{
     get_backlinks_inner, get_link_index_inner, refresh_index_inner, rename_block_id_inner,
     rename_file_with_links_inner, rename_namespace_inner, require_registered_root,
-    sync_index_paths_inner, update_file_index_inner, LinkIndexState, NamespaceRenameResult,
-    RenameResult, SyncAnswer, SyncPath,
+    rescan_index_inner, sync_index_paths_inner, update_file_index_inner, LinkIndexState,
+    NamespaceRenameResult, RenameResult, SyncAnswer, SyncPath,
 };
 use crate::index::{
     find_unlinked_mentions, BacklinkResult, IndexStats, LinkGraph, UnlinkedMentionResult,
@@ -54,6 +54,23 @@ pub async fn update_file_index(
     ctx_mgr: State<'_, ContextManager>,
 ) -> Result<(), String> {
     update_file_index_inner(&state, &ctx_mgr, &file_path).await
+}
+
+/// issue 824 Recover the link index after the watcher at `root` lost events (`file:rescan`):
+/// watch `root` again (`fs_cmd::rewatch`), then rebuild every index it could have fed
+/// (`rescan_index_inner`). The watch comes first — inotify gives a folder created during a queue
+/// overflow no watch, and a Windows watch can end after one — so the rebuild reads a tree whose
+/// later changes are heard again; if it fails, nothing is rebuilt and the error goes back for
+/// the batcher to retry. Answers like `sync_index_paths`, for `useVaultChangeSync` to announce.
+#[tauri::command]
+pub async fn rescan_index(
+    root: String,
+    watcher_state: State<'_, crate::WatcherState>,
+    state: State<'_, LinkIndexState>,
+    ctx_mgr: State<'_, ContextManager>,
+) -> Result<SyncAnswer, String> {
+    crate::commands::fs_cmd::rewatch(&root, watcher_state.inner())?;
+    rescan_index_inner(&state, &ctx_mgr, &root).await
 }
 
 /// §393 Bring the link index up to date with paths the file watcher reported, and say which

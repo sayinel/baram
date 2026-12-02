@@ -128,6 +128,7 @@
     "allow-rename-namespace",
     "allow-rename-tag",
     "allow-replace-search-matches",
+    "allow-rescan-index",
     "allow-resolve-cross-vault-link",
     "allow-resolve-settings",
     "allow-restore-snapshot",

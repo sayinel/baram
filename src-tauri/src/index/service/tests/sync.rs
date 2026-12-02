@@ -20,14 +20,6 @@ async fn answer(state: &LinkIndexState, ctx: &ContextManager, list: &[(&str, boo
         .unwrap()
 }
 
-/// The backlinks of `note`, sorted.
-async fn sources_of(state: &LinkIndexState, ctx: &ContextManager, note: &str) -> Vec<String> {
-    let found = get_backlinks_inner(state, ctx, note).await.unwrap();
-    let mut out: Vec<String> = sources(&found).into_iter().map(String::from).collect();
-    out.sort();
-    out
-}
-
 /// How the first link of `note` resolves in the live index under `key`.
 async fn resolution_of(
     state: &LinkIndexState,
@@ -39,22 +31,6 @@ async fn resolution_of(
             idx.unwrap().outgoing_resolved(note).unwrap()[0].1.clone()
         })
         .await
-}
-
-/// `vault_with_a_link` (a.md → b.md), with `extra` files written first, built and published.
-async fn built(
-    ctx: &ContextManager,
-    extra: &[(&str, &str)],
-) -> (tempfile::TempDir, String, LinkIndexState) {
-    let (dir, root) = vault_with_a_link(ctx, "ctx-a", true).await;
-    for (file, content) in extra {
-        let path = dir.path().join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, content).unwrap();
-    }
-    let state = LinkIndexState::new();
-    refresh_index_inner(&state, ctx, &root).await.unwrap();
-    (dir, root, state)
 }
 
 #[tokio::test]
@@ -536,10 +512,7 @@ async fn nested_contexts_are_each_updated_and_announced() {
     // would still name both, so each slot is read.
     let n = at(&inner, &["n.md"]);
     for key in [root.as_str(), inner.as_str()] {
-        let known = state
-            .with_index(key, |idx| idx.unwrap().outgoing_resolved(&n).is_some())
-            .await;
-        assert!(known, "{key} holds {n}");
+        assert!(knows(&state, key, &n).await, "{key} holds {n}");
     }
 }
 
