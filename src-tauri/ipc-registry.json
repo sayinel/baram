@@ -2205,6 +2205,17 @@
       "description": "파일 삭제 감지"
     },
     {
+      "name": "file:rescan",
+      "payload": {
+        "root": "string"
+      },
+      "module": "fs",
+      "spec": "§393",
+      "phase": 3,
+      "milestone": "M11",
+      "description": "issue 824 — OS 가 watcher 이벤트를 버렸다는 notify 의 알림(EventKind::Other + Flag::Rescan: macOS FSEvents MustScanSubDirs, Linux inotify 대기열 넘침, Windows 버퍼 넘침). 알림이 실은 경로와 무관하게 watch_dir 에 넘긴 감시 root 하나를 싣는다. 메인 창의 useVaultChangeSync 가 듣고 rescan_index 를 부른다. 다른 청취자(열린 탭, 파일 트리, task, git 배지)는 아직 듣지 않는다"
+    },
+    {
       "name": "file:open-request",
       "payload": "string",
       "module": "app",

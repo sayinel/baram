@@ -992,7 +992,7 @@ fn watcher_config() -> notify::Config {
 }
 
 /// 디렉토리 감시 시작 — notify crate 기반
-/// file:changed, file:created, file:deleted 이벤트를 프론트엔드로 emit
+/// file:changed, file:created, file:deleted, file:rescan(issue 824) 이벤트를 프론트엔드로 emit
 ///
 /// Returns the watcher, which must be kept alive by the caller.
 /// Dropping the returned watcher closes the internal channel, causing the
@@ -1016,50 +1016,79 @@ pub fn start_watching(
     // in managed state. When the managed state drops the watcher, the internal
     // tx is dropped, rx becomes disconnected, and this thread exits on its own.
     std::thread::spawn(move || {
-        for event in rx.into_iter().flatten() {
-            for event_path in &event.paths {
-                let path_str = event_path.to_string_lossy().to_string();
-
-                // Skip .tmp files (atomic write intermediates)
-                if path_str.ends_with(".tmp") {
-                    continue;
-                }
-
-                // Skip internal directories to prevent event floods
-                // (e.g., git operations can generate hundreds of .git/ events)
-                if path_str.contains("/.git/")
-                    || path_str.contains("/.baram/")
-                    || path_str.contains("/node_modules/")
-                    || path_str.contains("/.next/")
-                    || path_str.contains("/__pycache__/")
-                {
-                    continue;
-                }
-
-                for heard in heard_for(&event.kind, event_path) {
-                    let _ = match heard {
-                        Heard::Created { is_dir } => app_handle.emit(
-                            "file:created",
-                            serde_json::json!({ "path": path_str, "isDir": is_dir }),
-                        ),
-                        Heard::Deleted => {
-                            app_handle.emit("file:deleted", serde_json::json!({ "path": path_str }))
-                        }
-                        Heard::Changed { mtime, origin } => app_handle.emit(
-                            "file:changed",
-                            serde_json::json!({
-                                "path": path_str,
-                                "mtime": mtime,
-                                "origin": origin.as_str(),
-                            }),
-                        ),
-                    };
-                }
+        for result in rx {
+            for (event, payload) in outgoing_for(result, &path) {
+                let _ = app_handle.emit(event, payload);
             }
         }
     });
 
     Ok(watcher)
+}
+
+/// The events one notify result becomes, for the watcher rooted at `root`.
+///
+/// issue 824: when the OS drops events — FSEvents `MustScanSubDirs`, an inotify queue overflow,
+/// a Windows buffer overflow — notify sends `EventKind::Other` flagged `Rescan`, with no path on
+/// Linux and Windows and possibly an ancestor of the watch (`/`) on macOS. It becomes ONE
+/// `file:rescan` naming the watch root as `watch_dir` was given it, whatever paths it carries:
+/// what was lost cannot be narrowed, and the index recovers from it by rebuilding
+/// (`commands::index_cmd::rescan_index`). Before this, a rescan notice reached `heard_for`
+/// only through its paths and was answered with nothing, so the changes it stood for never
+/// reached the index. A notify error is logged; it used to be dropped unseen.
+fn outgoing_for(
+    result: notify::Result<Event>,
+    root: &str,
+) -> Vec<(&'static str, serde_json::Value)> {
+    let event = match result {
+        Ok(event) => event,
+        Err(e) => {
+            log::warn!("watcher under {root}: {e}");
+            return Vec::new();
+        }
+    };
+    if event.need_rescan() {
+        return vec![("file:rescan", serde_json::json!({ "root": root }))];
+    }
+    let mut out = Vec::new();
+    for event_path in &event.paths {
+        let path_str = event_path.to_string_lossy().to_string();
+
+        // Skip .tmp files (atomic write intermediates)
+        if path_str.ends_with(".tmp") {
+            continue;
+        }
+
+        // Skip internal directories to prevent event floods
+        // (e.g., git operations can generate hundreds of .git/ events)
+        if path_str.contains("/.git/")
+            || path_str.contains("/.baram/")
+            || path_str.contains("/node_modules/")
+            || path_str.contains("/.next/")
+            || path_str.contains("/__pycache__/")
+        {
+            continue;
+        }
+
+        for heard in heard_for(&event.kind, event_path) {
+            out.push(match heard {
+                Heard::Created { is_dir } => (
+                    "file:created",
+                    serde_json::json!({ "path": path_str, "isDir": is_dir }),
+                ),
+                Heard::Deleted => ("file:deleted", serde_json::json!({ "path": path_str })),
+                Heard::Changed { mtime, origin } => (
+                    "file:changed",
+                    serde_json::json!({
+                        "path": path_str,
+                        "mtime": mtime,
+                        "origin": origin.as_str(),
+                    }),
+                ),
+            });
+        }
+    }
+    out
 }
 
 /// What the frontend hears about one path of one watcher event.
@@ -2335,8 +2364,50 @@ mod app_write_tests {
 #[cfg(test)]
 mod heard_tests {
     use super::*;
-    use notify::event::{DataChange, RenameMode};
+    use notify::event::{CreateKind, DataChange, Flag, RenameMode};
     use tempfile::TempDir;
+
+    fn names(out: &[(&'static str, serde_json::Value)]) -> Vec<&'static str> {
+        out.iter().map(|(name, _)| *name).collect()
+    }
+
+    /// issue 824: an inotify queue overflow or a Windows buffer overflow is a rescan notice with
+    /// no path. Fails if the rescan check moves into the per-path loop (nothing goes out) or is
+    /// removed (the notice is `EventKind::Other`, which `heard_for` answers with nothing).
+    #[test]
+    fn a_rescan_notice_without_a_path_is_one_rescan_of_the_watch_root() {
+        let out = outgoing_for(
+            Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)),
+            "/v",
+        );
+        assert_eq!(
+            out,
+            vec![("file:rescan", serde_json::json!({ "root": "/v" }))]
+        );
+    }
+
+    /// FSEvents may name an ancestor of the watch (`/`) or a folder inside it. Either way the
+    /// root goes out once, never the reported path: what was dropped cannot be narrowed. Fails
+    /// if the notice is fanned out per path or carries the reported path.
+    #[test]
+    fn a_rescan_notice_with_paths_still_rescans_the_watch_root_once() {
+        let event = Event::new(EventKind::Other)
+            .set_flag(Flag::Rescan)
+            .add_path("/".into())
+            .add_path("/v/sub".into());
+        assert_eq!(
+            outgoing_for(Ok(event), "/v"),
+            vec![("file:rescan", serde_json::json!({ "root": "/v" }))]
+        );
+    }
+
+    /// The positive control for the two above: the same `Other` kind without the flag says
+    /// nothing, so it is the flag that makes the rescan.
+    #[test]
+    fn an_unflagged_other_event_says_nothing() {
+        let event = Event::new(EventKind::Other).add_path("/v/a.md".into());
+        assert!(outgoing_for(Ok(event), "/v").is_empty());
+    }
 
     /// issue 824: the watcher asks for no access events, and for every core kind. Fails if
     /// `watcher_config` goes back to `Config::default()`, which adds `ACCESS_OPEN` and
@@ -2346,6 +2417,30 @@ mod heard_tests {
         let kinds = watcher_config().event_kinds();
         assert!(!kinds.intersects(EventKindMask::ALL_ACCESS));
         assert!(kinds.contains(EventKindMask::CORE));
+    }
+
+    #[test]
+    fn a_notify_error_says_nothing() {
+        assert!(outgoing_for(Err(notify::Error::generic("boom")), "/v").is_empty());
+    }
+
+    /// The per-path events still go out through the same function, and the skip list still
+    /// applies. Fails if the move into `outgoing_for` lost either.
+    #[test]
+    fn a_created_note_is_heard_and_a_git_path_is_not() {
+        let d = TempDir::new().unwrap();
+        let note = d.path().join("a.md");
+        std::fs::write(&note, "x").unwrap();
+        // The skip list matches `/.git/` as text, so the path is spelled with `/` here. A Windows
+        // watcher reports `\` separators, which the list has never matched; that predates this
+        // test.
+        let git = std::path::PathBuf::from(format!("{}/.git/index", d.path().display()));
+        let event = Event::new(EventKind::Create(CreateKind::File))
+            .add_path(note.clone())
+            .add_path(git);
+        let out = outgoing_for(Ok(event), &d.path().to_string_lossy());
+        assert_eq!(names(&out), vec!["file:created"]);
+        assert_eq!(out[0].1["path"], note.to_string_lossy().as_ref());
     }
 
     fn renamed() -> EventKind {
