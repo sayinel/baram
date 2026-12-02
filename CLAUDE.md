@@ -25,7 +25,7 @@ Typora의 WYSIWYG 품질 + Obsidian의 확장성 + AI 네이티브 통합을 목
 | State Management      | Zustand                              | latest        |
 | Search / Link Index   | regex 검색 · 인메모리 HashMap (Rust) | —             |
 | PDF Export            | chromiumoxide (headless)             | 0.9           |
-| File Watcher          | notify (Rust)                        | 8             |
+| File Watcher          | notify (Rust)                        | 9             |
 | Design Tokens         | Style Dictionary + W3C DTCG          | 5.x           |
 
 ## 디렉토리 구조
