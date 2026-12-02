@@ -1,5 +1,6 @@
 // §393 — WHEN the watcher's events become a `sync_index_paths` call, and when the result is
-// announced. What would make each case fail is stated on it.
+// announced. What would make each case fail is stated on it. A failed send's retry is in
+// `vault-change-batcher-retry.test.ts`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -113,24 +114,6 @@ describe("createVaultChangeBatcher", () => {
     expect(sync).toHaveBeenCalledTimes(2); // 3000
     await vi.advanceTimersByTimeAsync(200);
     expect(sync).toHaveBeenCalledTimes(3); // 3200
-  });
-
-  it("drops a failed batch and keeps working", async () => {
-    // Fails if a rejection escapes `send` or the failed batch is re-queued (the second call would carry stale paths).
-    const onSynced = vi.fn();
-    const sync = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("boom"))
-      .mockResolvedValueOnce(answer(["ctx-1"]));
-    const batcher = createVaultChangeBatcher({ onSynced, sync });
-    batcher.touch("/v/a.md", "changed");
-    await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
-    await settle();
-    expect(onSynced).not.toHaveBeenCalled();
-    batcher.touch("/v/a.md", "changed");
-    await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
-    await settle();
-    expect(onSynced).toHaveBeenCalledWith(answer(["ctx-1"]));
   });
 
   it("sends nothing after dispose", async () => {

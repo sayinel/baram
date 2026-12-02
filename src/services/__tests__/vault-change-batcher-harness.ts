@@ -15,13 +15,14 @@ export const answer = (contexts: string[]): IndexSyncAnswer => ({
 /** A `sync` whose answer the test releases by hand. */
 export function heldSync() {
   const calls: Array<{
+    fail: (err: Error) => void;
     paths: unknown;
     release: (answer: IndexSyncAnswer) => void;
   }> = [];
   const sync = vi.fn(
     (paths: unknown) =>
-      new Promise<IndexSyncAnswer>((resolve) => {
-        calls.push({ paths, release: resolve });
+      new Promise<IndexSyncAnswer>((resolve, reject) => {
+        calls.push({ fail: reject, paths, release: resolve });
       }),
   );
   return { calls, sync };
