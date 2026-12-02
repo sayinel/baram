@@ -80,7 +80,8 @@ export function createVaultChangeBatcher(
     }
     if (dueAfterSync) {
       dueAfterSync = false;
-      void send();
+      // Through `fire`, so the quiet and max timers of what this send takes are cleared.
+      fire();
     }
   };
 

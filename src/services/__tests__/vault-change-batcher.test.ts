@@ -86,6 +86,35 @@ describe("createVaultChangeBatcher", () => {
     expect(calls[1].paths).toEqual([{ changedOnly: false, path: "/v/b.md" }]);
   });
 
+  // issue 824: the send a fired timer queued during a sync takes the paths that armed the quiet
+  // and max timers, so it must clear them. Fails if it sends without clearing (`send` instead
+  // of `fire`): c.md's max timer, left running while later touches keep pushing the quiet
+  // window back, sends at c.md's deadline (3000 ms) instead of 2000 ms after the next path.
+  it("clears the timers of what a queued send takes", async () => {
+    const { calls, sync } = heldSync();
+    const batcher = createVaultChangeBatcher({ onSynced: vi.fn(), sync });
+    batcher.touch("/v/a.md", "changed");
+    await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS); // 500: a.md goes out
+    batcher.touch("/v/b.md", "changed");
+    await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS); // 1000: b.md's timer fires mid-sync
+    batcher.touch("/v/c.md", "changed"); // c.md's max deadline: 3000
+    calls[0].release(answer([]));
+    await settle();
+    expect(sync).toHaveBeenCalledTimes(2); // b.md and c.md
+    calls[1].release(answer([]));
+    await settle();
+    // Touches every 400 ms from 1200 keep the quiet window from closing; the first sets the
+    // max deadline at 3200.
+    await vi.advanceTimersByTimeAsync(200);
+    for (let k = 0; k < 5; k += 1) {
+      batcher.touch(`/v/e${k}.md`, "changed");
+      await vi.advanceTimersByTimeAsync(k === 4 ? 200 : 400);
+    }
+    expect(sync).toHaveBeenCalledTimes(2); // 3000
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sync).toHaveBeenCalledTimes(3); // 3200
+  });
+
   it("drops a failed batch and keeps working", async () => {
     // Fails if a rejection escapes `send` or the failed batch is re-queued (the second call would carry stale paths).
     const onSynced = vi.fn();
