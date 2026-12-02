@@ -16,7 +16,7 @@
 // that SOME non-empty block reaches the third argument for "tokens" with a
 // theme, and that nothing does for the absent-options default (both paths).
 //
-// captureEditorHTML and buildFontFaceCSS are stubbed too — no shared
+// captureEditorExport and buildFontFaceCSS are stubbed too — no shared
 // fakeEditor helper exists in this directory (export-font-wiring.test.ts
 // defines its own the same way), and exportAsPDF always calls
 // buildFontFaceCSS (§353, unconditional embed), which would otherwise reach
@@ -48,7 +48,10 @@ const generateStandaloneHTML = vi.fn(
 );
 vi.mock("../export-html", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../export-html")>()),
-  captureEditorHTML: vi.fn(async () => "<p>hello</p>"),
+  captureEditorExport: vi.fn(async () => ({
+    html: "<p>hello</p>",
+    images: { leftOut: 0, scoped: true },
+  })),
   generateStandaloneHTML,
 }));
 

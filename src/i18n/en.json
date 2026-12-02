@@ -159,6 +159,8 @@
   "export.embedFonts": "Embed fonts (+2.7MB)",
   "export.embedFonts.desc": "Keeps the typeface when the file is opened on another machine",
   "export.format.select": "Select format",
+  "export.htmlImagesLeftOut": "{count} image(s) left out: outside the note’s vault or folder, not an image, or a file that could not be read.",
+  "export.htmlImagesLeftOutUnscoped": "{count} image(s) left out: images on this computer are embedded only from a saved note’s vault or folder.",
   "export.htmlNotRead": "Images in {count} HTML fragment(s) may be missing: the export reads only plain tags and caption text there.",
   "export.imageNotice.learnMore": "Learn more",
   "export.imagesLeftOut": "{count} image(s) left out: outside the note’s vault or folder, a web address, or a file that could not be read.",

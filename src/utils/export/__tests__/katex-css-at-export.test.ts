@@ -27,7 +27,10 @@ const generateStandaloneHTML = vi.fn(
 );
 vi.mock("../export-html", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../export-html")>()),
-  captureEditorHTML: vi.fn(async () => captured.html),
+  captureEditorExport: vi.fn(async () => ({
+    html: captured.html,
+    images: { leftOut: 0, scoped: true },
+  })),
   generateStandaloneHTML,
 }));
 

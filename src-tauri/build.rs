@@ -122,6 +122,7 @@ fn main() {
         "preview_task_field_line",
         "preview_task_state_line",
         "preview_task_tag_line",
+        "read_export_image",
         "read_file",
         "read_media_data_url",
         "refresh_index",

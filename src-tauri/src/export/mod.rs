@@ -1,6 +1,7 @@
 // §5.10 PDF/HTML 내보내기 모듈 — chromiumoxide 기반 PDF 생성
 // §55 Pandoc Extended Export — Pandoc 기반 다중 포맷 내보내기
 
+pub mod html_images;
 pub mod pandoc;
 pub mod pandoc_images;
 

@@ -44,6 +44,77 @@ pub async fn export_document(
     }
 }
 
+/// §5.12 — one local image an HTML or PDF export inlines, as a data URI.
+///
+/// `source` is the absolute path of the ORIGINAL file — the one the note names,
+/// never a thumbnail-cache path. It is accepted only when its canonical form
+/// lies under the export image root of the context the frontend named
+/// (`ContextManager::export_image_root`) and `asset://` would serve it. With
+/// `max_px`, the export takes the rendition the editor draws: the thumbnailer is
+/// asked for that size of the accepted original (a cache hit costs no decode),
+/// under the same permit as `photo_thumbnail`, and the file it names is read.
+/// `export/html_images.rs` holds the reads and the reasons.
+///
+/// Every refusal is one message, whatever the reason — a webview must not learn
+/// from it whether a path outside the root exists; `asset://` answers 403
+/// either way. The reason goes to the log.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn read_export_image<R: tauri::Runtime>(
+    source: String,
+    document_path: String,
+    document_context_id: String,
+    max_px: Option<u32>,
+    app: tauri::AppHandle<R>,
+    ctx_mgr: tauri::State<'_, crate::context::ContextManager>,
+    semaphore: tauri::State<'_, crate::commands::thumbnail_cmd::ThumbnailSemaphore>,
+) -> Result<crate::export::html_images::ExportImage, String> {
+    use crate::export::html_images;
+    use tauri::Manager;
+    let refused = |why: &str| {
+        log::info!("§5.12 export image left out: {source}: {why}");
+        format!("{source}: not an image this export may read")
+    };
+    crate::fs::validate_path(&source).map_err(|e| refused(&e.to_string()))?;
+    let root = ctx_mgr
+        .export_image_root(&document_path, &document_context_id)
+        .await
+        .ok_or_else(|| refused("the document is not inside the context the export named"))?;
+    let scope = app.asset_protocol_scope();
+    let canonical = html_images::checked_source(&root, &source, |path| scope.is_allowed(path))
+        .map_err(|why| refused(&why))?;
+    let rendition = match max_px {
+        None => None,
+        Some(px) => {
+            let cache = crate::commands::thumbnail_cmd::cache_dir(&app).map_err(|e| refused(&e))?;
+            let _permit = semaphore
+                .0
+                .acquire()
+                .await
+                .map_err(|e| refused(&e.to_string()))?;
+            let original = canonical.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::thumbnail::child::ensure_thumbnail_via_child(
+                    &original,
+                    &cache,
+                    px,
+                    crate::thumbnail::child_process::own_executable,
+                )
+                .ok()
+            })
+            .await
+            .map_err(|e| refused(&e.to_string()))?
+        }
+    };
+    let name = source.clone();
+    tokio::task::spawn_blocking(move || {
+        html_images::read_rendition(&canonical, rendition.as_deref(), &name)
+    })
+    .await
+    .map_err(|e| refused(&e.to_string()))?
+    .map_err(|why| refused(&why))
+}
+
 /// §55 Pandoc 감지 — pandoc --version 실행하여 설치 여부 확인
 #[tauri::command]
 pub async fn detect_pandoc(pandoc_path: Option<String>) -> Result<pandoc::PandocInfo, String> {

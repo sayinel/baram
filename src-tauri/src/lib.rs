@@ -486,6 +486,7 @@ pub fn run() {
             export_cmd::export_document,
             export_cmd::detect_pandoc,
             export_cmd::export_pandoc,
+            export_cmd::read_export_image,
             export_cmd::run_custom_export,
             llm_cmd::llm_complete,
             llm_cmd::llm_list_models,

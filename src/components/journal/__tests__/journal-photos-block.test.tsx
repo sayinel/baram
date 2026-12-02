@@ -20,6 +20,12 @@ vi.mock("../../../ipc/thumbnail", () => ({
   photoThumbnail: (path: string, maxPx: number) =>
     photoThumbnail(path, maxPx) as Promise<string>,
 }));
+// §5.12: an export reads each photo through the backend's image boundary.
+const readExportImage = vi.fn();
+vi.mock("../../../ipc/export", () => ({
+  readExportImage: (...args: unknown[]) =>
+    readExportImage(...args) as Promise<unknown>,
+}));
 vi.mock("../../../ipc/invoke", () => ({
   listDir: (path: string) => listDir(path) as Promise<unknown>,
   getConfig: vi.fn().mockResolvedValue(null),
@@ -39,6 +45,7 @@ const { captureEditorHTML } = await import("../../../utils/export/export-html");
 const { cellPhotoOf } =
   await import("../../../utils/journal/journal-photo-cells");
 const { useSettingsStore } = await import("../../../stores/settings/store");
+const { useContextStore } = await import("../../../stores/context/context");
 
 declare const MockIntersectionObserver: {
   instances: {
@@ -364,10 +371,10 @@ describe("journal-photos block", () => {
    *  이것을 실패시키는 것: `JournalPhotoCell` 이 등록하지 않는 것 — 진짜 칸이 이름으로
    *  내보내진다. 또는 칸을 class 나 속성으로 고르는 것 — 위조한 경로의 파일이 들어간다. */
   test("an export fills the block's own cells, and only those, without a path in the DOM", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(new Blob(["x"], { type: "image/jpeg" }))),
-    );
+    readExportImage.mockImplementation(async () => ({
+      dataUri: "data:image/jpeg;base64,eA==",
+      original: false,
+    }));
     const { container } = await renderBlock("grid");
     const fence = document.createElement("div");
     fence.className = "svg-block-render";
@@ -377,11 +384,27 @@ describe("journal-photos block", () => {
     // The live cells carry no path an export or a note could read.
     expect(container.innerHTML).not.toContain(MONTH);
 
-    const html = await captureEditorHTML({
-      state: { doc: { descendants() {} } },
-      view: { dom: container },
-    } as unknown as Parameters<typeof captureEditorHTML>[0]);
-    vi.unstubAllGlobals();
+    // §5.12: an export embeds photos only from the note's own vault.
+    useContextStore.setState({
+      contexts: [
+        {
+          addedAt: 0,
+          color: "",
+          contextType: "vault",
+          id: "ctx-v",
+          label: "vault",
+          path: "/vault",
+        },
+      ],
+    });
+    const html = await captureEditorHTML(
+      {
+        state: { doc: { descendants() {} } },
+        view: { dom: container },
+      } as unknown as Parameters<typeof captureEditorHTML>[0],
+      { documentPath: "/vault/journal/2026-08-14.md" },
+    );
+    useContextStore.setState({ contexts: [] });
 
     const out = document.createElement("div");
     out.innerHTML = html;
@@ -389,7 +412,7 @@ describe("journal-photos block", () => {
     expect(out.querySelector("g.journal-photos-cell text")?.textContent).toBe(
       "mine",
     );
-    expect(photoThumbnail.mock.calls.map(([path]) => path).sort()).toEqual(
+    expect(readExportImage.mock.calls.map(([path]) => path).sort()).toEqual(
       ORIGINALS,
     );
     expect(html).not.toContain(MONTH);

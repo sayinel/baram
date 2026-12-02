@@ -464,6 +464,44 @@ impl ContextManager {
         }
     }
 
+    /// §5.12: the canonical folder an HTML or PDF export of `document_path` may
+    /// inline images from — the `asset://` grant (`asset_scope_grant`) of the
+    /// context `context_id` names, when that context holds the document: a
+    /// vault or folder whose canonical root contains it, or a `File` context
+    /// registered for exactly it, whose grant is the folder it sits in
+    /// (§329.2). The frontend names the context (`exportImageScope` in
+    /// src/utils/export/export-html-image-policy.ts); a context that does not
+    /// hold the document gives `None`, as does an unknown id. For a vault or a
+    /// folder this is `owning_directory_root`; it differs for a `File`
+    /// context, where the Pandoc route reads nothing and this route reads the
+    /// folder the editor already shows images from.
+    pub async fn export_image_root(
+        &self,
+        document_path: &str,
+        context_id: &str,
+    ) -> Option<PathBuf> {
+        let canonical = resolve_canonical(document_path).ok()?;
+        let (info, root) = {
+            let map = self.contexts.read().await;
+            let state = map.get(context_id)?;
+            (state.info.clone(), state.canonical_path.clone())
+        };
+        let holds = match info.context_type {
+            ContextType::Vault | ContextType::Folder => canonical.starts_with(&root),
+            ContextType::File => canonical == root,
+        };
+        if !holds {
+            return None;
+        }
+        match super::asset_grant::asset_scope_grant(&info) {
+            super::asset_grant::AssetScopeGrant::Dir(dir) => {
+                resolve_canonical(&dir.to_string_lossy()).ok()
+            }
+            // A file with no parent directory grants only itself: no image beside it.
+            super::asset_grant::AssetScopeGrant::File(_) => None,
+        }
+    }
+
     // ── Listing ────────────────────────────────────────────────────────────────
 
     /// Return all registered contexts sorted by `added_at` (ascending).
@@ -1010,6 +1048,63 @@ mod tests {
         let solo = lone_root.join("solo.md");
         assert_eq!(
             mgr.owning_directory_root(solo.to_str().unwrap(), Some("f"))
+                .await,
+            None
+        );
+    }
+
+    /// What fails this: taking the named context's root without asking whether it holds the
+    /// document — `o` would then hand back a vault the note is not in.
+    #[tokio::test]
+    async fn export_image_root_is_the_named_contexts_grant_when_it_holds_the_document() {
+        let vault = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let lone = tempfile::tempdir().unwrap();
+        let vault_root = std::fs::canonicalize(vault.path()).unwrap();
+        std::fs::create_dir_all(vault_root.join("sub")).unwrap();
+        std::fs::write(vault_root.join("sub/a.md"), "x").unwrap();
+        let lone_root = std::fs::canonicalize(lone.path()).unwrap();
+        std::fs::write(lone_root.join("solo.md"), "x").unwrap();
+        std::fs::write(lone_root.join("other.md"), "x").unwrap();
+
+        let mgr = ContextManager::new();
+        for (id, path, kind) in [
+            ("v", vault_root.clone(), ContextType::Vault),
+            ("s", vault_root.join("sub"), ContextType::Folder),
+            (
+                "o",
+                std::fs::canonicalize(other.path()).unwrap(),
+                ContextType::Vault,
+            ),
+            ("f", lone_root.join("solo.md"), ContextType::File),
+        ] {
+            mgr.add(make_info(id, path.to_str().unwrap(), kind))
+                .await
+                .unwrap();
+        }
+        let doc = vault_root.join("sub/a.md");
+        let doc = doc.to_str().unwrap();
+
+        assert_eq!(
+            mgr.export_image_root(doc, "v").await,
+            Some(vault_root.clone())
+        );
+        assert_eq!(
+            mgr.export_image_root(doc, "s").await,
+            Some(vault_root.join("sub"))
+        );
+        assert_eq!(mgr.export_image_root(doc, "o").await, None);
+        assert_eq!(mgr.export_image_root(doc, "no-such").await, None);
+        // A file opened on its own: the folder it sits in, as `asset://` grants it — but
+        // only for that file, not for a neighbour the File context was not registered for.
+        let solo = lone_root.join("solo.md");
+        assert_eq!(
+            mgr.export_image_root(solo.to_str().unwrap(), "f").await,
+            Some(lone_root.clone())
+        );
+        let neighbour = lone_root.join("other.md");
+        assert_eq!(
+            mgr.export_image_root(neighbour.to_str().unwrap(), "f")
                 .await,
             None
         );

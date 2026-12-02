@@ -128,7 +128,7 @@ describe("the standalone document carries a script-blocking CSP", () => {
   it("puts the policy first in <head>, before any stylesheet", () => {
     const html = generateStandaloneHTML("<p>x</p>", "t");
     const csp =
-      "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; object-src 'none'; base-uri 'none'\">";
+      "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; object-src 'none'; base-uri 'none'; img-src data: http: https:\">";
     expect(html).toContain(csp);
     expect(html.indexOf(csp)).toBeLessThan(html.indexOf("<style>"));
     expect(html.indexOf(csp)).toBeLessThan(html.indexOf("<title>"));
@@ -143,11 +143,18 @@ describe("the standalone document carries a script-blocking CSP", () => {
     for (const directive of [
       "default-src",
       "style-src",
-      "img-src",
       "font-src",
       "media-src",
     ]) {
       expect(policy).not.toContain(directive);
     }
+    // §5.12: images are restricted to what an export means to show — inlined `data:`
+    // and remote — so a local path Chrome would read while printing a PDF is not.
+    // Measured, not assumed: export-html.ts's note on EXPORT_CSP.
+    const imgSrc = policy!
+      .split(";")
+      .map((d) => d.trim())
+      .find((d) => d.startsWith("img-src"));
+    expect(imgSrc).toBe("img-src data: http: https:");
   });
 });

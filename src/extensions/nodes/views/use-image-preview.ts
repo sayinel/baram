@@ -13,7 +13,10 @@
 //
 // ‼️ 직렬화는 건드리지 않는다. 마크다운으로 나가는 값은 `node.attrs.src`이고
 // (pipeline/transformers/image-transformer.ts), 이 훅은 NodeView가 화면에 무엇을 거는지만
-// 바꾼다. 내보내기(HTML/PDF)도 마크다운에서 다시 렌더하므로 원본을 쓴다.
+// 바꾼다. ‼️ HTML/PDF 내보내기는 마크다운에서 다시 렌더하지 않는다 — 에디터 DOM 을 복제하므로
+// 이 훅이 건 프리뷰(큰 이미지면 vault 밖 썸네일 캐시의 파일)가 그대로 따라간다. 그래서 `ImageView` 가
+// 그 `<img>` 의 원본을 `registerImageOriginal`(utils/image-originals.ts)로 알리고, 내보내기는 그
+// 원본을 판정한 뒤 같은 크기의 렌디션을 백엔드에서 읽는다(§5.12, export-html-image-policy.ts).
 import { useEffect, useState } from "react";
 
 import { activeFileDir, activeMediaRoot } from "../../../utils/active-file-dir";
