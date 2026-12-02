@@ -63,7 +63,7 @@ Beyond daily entries, Baram supports weekly, monthly, and yearly notes:
 - Drag, paste, or use the `/photo` slash command to add images — they are auto-saved to an `assets/` folder next to your journal
 - Open the **Photo Gallery** (`Cmd+Shift+I` / `Ctrl+Shift+I`) to browse your journal media grouped by **Day**, **Month**, or **Year**, with a keyboard-navigable lightbox (`←` / `→` to move, `Esc` to close)
 - Video clips dropped into a journal entry appear in the gallery alongside photos and play in the lightbox. Filter the view with **All** / **Photos** / **Videos**
-- Thumbnails and lightbox images are cached previews, so a year of camera-sized photos scrolls smoothly. In the lightbox, **원본 보기 / View original** opens the full-resolution file; `Esc` closes that view first and leaves the lightbox open
+- Thumbnails and lightbox images are cached previews, so a year of camera-sized photos scrolls smoothly. In the lightbox, **원본 보기 / View original** opens the full-resolution file; `Esc` closes that view first and leaves the lightbox open. Both zoom the way [the original view of an image](/en/docs/rich-content/images-and-videos/) does
 
 ## Memories
 

@@ -13,9 +13,13 @@ Insert images in multiple ways:
 
 Hover over an image to access the toolbar for resizing (25% / 50% / 75% / 100%) and editing alt text.
 
+A relative path can climb out of the note's folder with `..`, as in `![](../assets/a.png)`, as long as
+it stays inside the vault or folder the note belongs to — for a file you opened on its own, the folder
+it sits in. A path that would leave it is not shown.
+
 An image written on the same line as text (`Logo: ![alt](image-url)`) is rendered like any other, but clicking it or pressing `Enter` on it does not open its markdown for inline editing — edit that markdown in source mode (`Cmd/Ctrl+/`) instead. Saving keeps the image in place; it is no longer written back as escaped text.
 
-**Previews and the original.** In the document, images are drawn from a cached preview (up to 2048px on the long edge) rather than the file itself, so a page of camera-sized photos opens without stalling. Click the **View original** button (⤢) in the hover toolbar — or press `Esc` to leave it — to see the full-resolution file. Your markdown is untouched either way: the path you wrote is what stays in the file and what gets exported.
+**Previews and the original.** In the document, images are drawn from a cached preview (up to 2048px on the long edge) rather than the file itself, so a page of camera-sized photos opens without stalling. Click the **View original** button (⤢) in the hover toolbar — or press `Esc` to leave it — to see the full-resolution file. In that view you can zoom from 50% to 800% with the **−** and **+** buttons in its header, a trackpad pinch, or `Cmd/Ctrl+=` and `Cmd/Ctrl+-`; the percentage between the buttons, or `Cmd/Ctrl+0`, fits the image to the screen again. Zooming there leaves the editor's own zoom alone. Your markdown is untouched either way: the path you wrote is what stays in the file and what gets exported.
 
 ## Videos
 
