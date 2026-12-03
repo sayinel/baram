@@ -99,8 +99,8 @@ Baram pairs a **beautiful WYSIWYG** editor with **lossless markdown**, **AI-nati
 - **Lossless roundtrip** — MD → editor → MD preserves your document exactly, including markup Baram does not render itself. Plain text on disk, always — no database, no proprietary container, no lock-in.
 - **Source mode** — Toggle raw markdown editing (CodeMirror 6) with `Cmd+/`.
 - **Rich blocks** — Headings, lists, tables (with cell merge and column widths you drag into place — or turn off in Settings), task lists, Obsidian-compatible callouts, toggles, footnotes, definition lists, and YAML frontmatter — created by typing markdown, `/` slash commands, or shortcuts.
-- **Math, code & diagrams** — Inline/block LaTeX (KaTeX), syntax highlighting for 14+ languages (CodeMirror 6), and Mermaid diagrams — all with live preview.
-- **Images** — Drag-and-drop, paste from clipboard, resize, and edit alt text inline.
+- **Math, code & diagrams** — Inline/block LaTeX (KaTeX), syntax highlighting for 14+ languages (CodeMirror 6) with a copy button in the block header, and Mermaid diagrams — all with live preview.
+- **Images** — Drag-and-drop, paste from clipboard, resize, and edit alt text inline. Open the full-resolution original in a full-screen view you can zoom up to 800% without changing the editor's zoom.
 - **Symbols & emoji** — Type `:` and a name (`:arrow`, `:heart`, or a Korean keyword) to insert a symbol or emoji, or browse a picker from the slash menu. Optional smart punctuation turns `->` into `→` and `...` into `…` as you type. The character itself is saved, never a shortcode. [See the guide →](https://baram.ing/en/docs/editing/symbols-and-punctuation/)
 - **Other file types** — Open HTML with a sandboxed live preview and a source-edit toggle, and images/SVG in a built-in viewer — all in place, without leaving the app. Plugins can add viewers for more types.
 

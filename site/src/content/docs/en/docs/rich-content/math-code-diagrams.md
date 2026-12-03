@@ -28,6 +28,8 @@ Baram embeds a full CodeMirror 6 editor for each code block:
 
 - **21 supported languages**: C, C++, CSS, Go, HTML, Java, JavaScript, JSON, Kotlin, LaTeX, Markdown, PHP, Python, Ruby, Rust, Shell, SQL, Swift, TypeScript, XML, YAML
 - Language selection dropdown at the top of each block
+- A **Copy code** button at the right end of the block's header, shown when you point at the block,
+  that copies the block's code — without the fences — to the clipboard
 - Syntax highlighting
 - Languages are lazy-loaded for performance
 
