@@ -26,7 +26,10 @@ import {
   trackBlockIdRename,
 } from "../../utils/editor/block-id-rename-landing";
 import { logger } from "../../utils/logger";
-import { syncCleanSurfacesAfterReferrerRewrite } from "../../utils/tasks/sync-open-surfaces";
+import {
+  followDiskIfChanged,
+  syncCleanSurfacesAfterReferrerRewrite,
+} from "../../utils/tasks/sync-open-surfaces";
 
 export const blockIdDecoKey = new PluginKey<BlockIdDecoState>(
   "blockIdDecoration",
@@ -293,12 +296,19 @@ export function commitBlockIdEdit(
           }
           updateFileIndex(updatedPath).catch(() => {});
         }
+        // #838 A referrer the rename left may have changed meanwhile (its rewrite was refused for
+        // that): its clean tabs follow the disk where it differs.
+        for (const skippedPath of result.skippedFiles) {
+          await followDiskIfChanged(skippedPath);
+        }
         if (heldBack > 0) {
           toast("blockId.rename.referrersUnsaved.toast", "warning", {
             count: String(heldBack),
           });
         }
-        if (result.updatedFiles.length > 0) {
+        // #838 A referrer left because it changed is indexed as it is now — the index moved even
+        // when nothing was rewritten.
+        if (result.updatedFiles.length > 0 || result.skippedFiles.length > 0) {
           useLinkStore.getState().invalidate();
         }
       } catch (e) {

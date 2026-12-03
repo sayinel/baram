@@ -150,10 +150,21 @@ pub(crate) async fn commit_namespace_rename(
         if new_content == content {
             continue;
         }
-        if let Err(e) = crate::fs::write_file(file_path, &new_content).await {
-            log::warn!(
-                "§61 rename_namespace: {old_dir} moved, but {file_path} could not be rewritten: {e}"
-            );
+        // #838 Only over the text read above; the index is rebuilt after this pass either way.
+        if let Err(e) = crate::fs::write_file_if_unchanged(
+            file_path,
+            crate::fs::Expected::Content(&content),
+            &new_content,
+        )
+        .await
+        {
+            if matches!(e, crate::fs::FsError::ChangedSinceRead(_)) {
+                log::warn!("§61 rename_namespace: {old_dir} moved, but {file_path} changed since it was read and was left as it was");
+            } else {
+                log::warn!(
+                    "§61 rename_namespace: {old_dir} moved, but {file_path} could not be rewritten: {e}"
+                );
+            }
             skipped_files.push(file_path.clone());
             continue;
         }

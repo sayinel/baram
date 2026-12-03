@@ -2000,7 +2000,7 @@
         "today": "string (YYYY-MM-DD, 프론트가 로컬 시간대로 계산)",
         "afterDays": "number"
       },
-      "output": "{ archived: number; skipped: number; stale: number; failed: number; paths: string[] }",
+      "output": "{ archived: number; skipped: number; stale: number; failed: number; duplicated: number; paths: string[] }",
       "module": "task",
       "spec": "§312",
       "phase": 3,

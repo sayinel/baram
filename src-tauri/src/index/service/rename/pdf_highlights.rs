@@ -226,12 +226,19 @@ async fn carry_sidecar(
         moved: true,
         left: Some(to.to_owned()),
     };
-    let rewritten = text.and_then(|text| rewrite_records(&text, new_rel, companion));
-    let Some(rewritten) = rewritten else {
+    let Some(text) = text else {
+        log::warn!("rename: the highlight sidecar {to} was moved but could not be read; it still names the old PDF");
+        return stale;
+    };
+    let Some(rewritten) = rewrite_records(&text, new_rel, companion) else {
         log::warn!("rename: the highlight sidecar {to} was moved but could not be read as one; it still names the old PDF");
         return stale;
     };
-    match crate::fs::write_file(to, &rewritten).await {
+    // #838 Only over the text read before the move: an open PDF tab saving a highlight in between
+    // wrote what this would replace.
+    match crate::fs::write_file_if_unchanged(to, crate::fs::Expected::Content(&text), &rewritten)
+        .await
+    {
         Ok(()) => SidecarCarried {
             moved: true,
             left: None,

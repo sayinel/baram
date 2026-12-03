@@ -2,10 +2,15 @@
 
 pub(crate) mod archive;
 mod copy_dir;
+mod recheck;
 mod walk_rules;
 pub mod media;
 
 pub use copy_dir::{copy_dir_all, CopyDirReport};
+#[cfg(test)]
+pub(crate) use recheck::seam;
+pub(crate) use recheck::{read_note_now, same_object, still_unchanged};
+pub use recheck::{write_file_if_unchanged, Expected};
 pub use walk_rules::{is_hidden_name, is_note_name, is_skipped_relative};
 
 use crate::commands::fs_cmd::FileEntry;
@@ -53,6 +58,12 @@ pub enum FsError {
     /// wrapper parses it.
     #[error("ALREADY_EXISTS:{0}")]
     AlreadyExists(String),
+    /// #838 조건 9 `write_file_if_unchanged` 가 쓰지 않았다 — 호출자가 읽은 뒤 대상이 바뀌었다
+    /// (`recheck.rs`). `AlreadyExists` 처럼 locale 과 무관한 sentinel 이다. 지금은 Rust 호출자가 모두
+    /// 가로채 자기 보고(태스크의 `"stale"`, rename 의 `skipped_files`)로 바꾸므로 IPC 를 그대로 건너지
+    /// 않는다.
+    #[error("CHANGED:{0}")]
+    ChangedSinceRead(String),
 }
 
 /// Directories excluded from markdown file collection.
@@ -168,6 +179,10 @@ pub async fn read_file(path: &str) -> Result<String, FsError> {
 /// 원자적 파일 쓰기 (§3.6: tmp → rename)
 /// Unique tmp suffix per call prevents concurrent writes from overwriting
 /// each other's tmp file (auto-save vs manual-save race).
+///
+/// #838 It replaces whatever the target holds by then. A writer that read the target and writes
+/// a changed copy uses `write_file_if_unchanged` (`recheck.rs`) instead; this one is left to the
+/// callers with no read to compare with — the webview's save and the plugin broker.
 pub async fn write_file(path: &str, content: &str) -> Result<(), FsError> {
     StagedWrite::stage(path, content).await?.land().await
 }
@@ -211,18 +226,22 @@ impl StagedWrite {
             let _ = std::fs::remove_file(&tmp_path);
             FsError::ReadError(e)
         })?;
-        if let Some(reservation) = reservation {
-            reservation.keep();
-        }
-        // 볼륨이 있던 이름을 지키면(`entry_key` 주석) 워처는 그 이름으로 온다 — 같은 쓰기를 그 이름으로도
-        // 남긴다. mtime 은 임시 파일의 것이다: rename 이 mtime 을 지니는 볼륨에서 rename 뒤에 읽은 값이
-        // 그와 다르면 그 사이 남이 쓴 것이고, 그것을 앱의 쓰기로 적으면 남의 편집이 앱의 것으로 둔갑한다.
-        let target = Path::new(&path);
-        let key = app_write_key(target);
-        if key != entry_key(target) {
-            record(key, AppWriteKind::Wrote, tmp_mtime);
-        }
+        landed(Path::new(&path), tmp_mtime, reservation);
         Ok(())
+    }
+}
+
+/// rename 이 임시 파일을 `target` 에 놓은 뒤의 기록 — `StagedWrite::land` 와 `recheck.rs` 가 함께 쓴다.
+fn landed(target: &Path, tmp_mtime: u64, reservation: Option<Reservation>) {
+    if let Some(reservation) = reservation {
+        reservation.keep();
+    }
+    // 볼륨이 있던 이름을 지키면(`entry_key` 주석) 워처는 그 이름으로 온다 — 같은 쓰기를 그 이름으로도
+    // 남긴다. mtime 은 임시 파일의 것이다: rename 이 mtime 을 지니는 볼륨에서 rename 뒤에 읽은 값이
+    // 그와 다르면 그 사이 남이 쓴 것이고, 그것을 앱의 쓰기로 적으면 남의 편집이 앱의 것으로 둔갑한다.
+    let key = app_write_key(target);
+    if key != entry_key(target) {
+        record(key, AppWriteKind::Wrote, tmp_mtime);
     }
 }
 

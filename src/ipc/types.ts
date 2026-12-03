@@ -14,9 +14,17 @@ export interface ArchiveItem {
 export interface ArchiveOutcome {
   /** 실제로 옮겨진 줄 수 */
   archived: number;
+  /**
+   * #838 아카이브에 붙였지만 원본에서 지우지 못한 줄 — 원본이 그 사이 바뀌었거나 다시 쓰지 못해
+   * 이제 두 파일에 있다. 잃은 줄은 없다.
+   */
+  duplicated: number;
   /** I/O 실패로 옮기지 못한 줄 */
   failed: number;
-  /** 바이트가 바뀐 파일 전부(원본 + 대상) — 호출자가 이만큼만 다시 읽는다 */
+  /**
+   * 다시 읽을 파일 전부 — 이번에 쓴 원본 · 대상과, 쓰려다 그 사이 바뀐 것을 본 원본 · 대상.
+   * 호출자가 이만큼만 다시 읽는다.
+   */
   paths: string[];
   /** 자격 미달로 그냥 둔 줄 — 경과일 미달, `✅` 없음, 들여쓴 항목, 이미 제자리 */
   skipped: number;
@@ -371,7 +379,8 @@ export interface RenameResult {
    *  block ID rename. */
   moved: MovedFile[];
   /** Files the rename cannot vouch for — each MAY still spell the old name:
-   *  a referrer that could not be read, written or resolved; one the index
+   *  a referrer that could not be read, written or resolved, or that changed
+   *  after it was read (#838, left as it is); one the index
    *  named that holds nothing to rename now (issue 668). For a file rename
    *  only (issue 678): a file holding links (wikilinks, block references)
    *  that cannot spell the new file name — it is in `updatedFiles` too when
@@ -394,6 +403,15 @@ export interface RenameResult {
 export interface RenameTagResult {
   filesModified: number;
   occurrencesReplaced: number;
+  /**
+   * #838 Files that held the old name but were left as they were: they changed after they were
+   * read, or the write failed. They still use it.
+   */
+  skippedFiles: string[];
+  /** #838 Files that could not be read (or whose path is not UTF-8): not looked at. */
+  uncheckedFiles: string[];
+  /** #838 The files rewritten — the panel brings exactly these into their open tabs. */
+  updatedFiles: string[];
 }
 
 /** §86 Flat merged settings: global → vault → (future) frontmatter. */
