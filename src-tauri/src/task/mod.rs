@@ -30,6 +30,16 @@ pub enum TaskError {
     Custom(String),
 }
 
+/// #838 A write that found the note changed since it was read is the same race as a line that no
+/// longer matches: `Stale`, which the frontend takes as "read the file again" (`"stale"`), not a
+/// failure. Any other write error stays one.
+pub(crate) fn write_error(e: crate::fs::FsError) -> TaskError {
+    match e {
+        crate::fs::FsError::ChangedSinceRead(_) => TaskError::Stale,
+        e => TaskError::Custom(e.to_string()),
+    }
+}
+
 /// 한 줄의 태스크. `raw`는 §305 낙관적 잠금의 비교 기준이다.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
