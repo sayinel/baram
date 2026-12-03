@@ -1,5 +1,6 @@
-// #838 A file Rust rewrote follows the disk in its open tabs only by the surfaces that hold each
-// tab when the text arrives, and from a read no newer text overtook.
+// #838 A file Rust rewrote, or a rename left, follows the disk in its open tabs only by the surfaces
+// that hold each tab when the text arrives, from a read no newer text overtook, and — for a tab with
+// unsaved edits the disk moved under — by holding its saves and asking.
 import type { EditorView } from "@tiptap/pm/view";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,12 +33,17 @@ vi.mock("../../editor/patch-editor-content", () => ({
   patchEditorContent: vi.fn(() => true),
 }));
 
+import { shouldDeferSave } from "../../../hooks/use-auto-save";
 import { useEditorStore } from "../../../stores/editor/editor";
 import { useFileStore } from "../../../stores/file/file";
+import { useUIStore } from "../../../stores/ui/ui";
 import { patchEditorContent } from "../../editor/patch-editor-content";
 import { markContentLoaded } from "../../editor/programmatic-update";
 import { logger } from "../../logger";
-import { reloadRewrittenFile } from "../sync-open-surfaces";
+import {
+  followDiskIfChanged,
+  reloadRewrittenFile,
+} from "../sync-open-surfaces";
 
 const PATH = "/vault/n.md";
 
@@ -81,6 +87,7 @@ beforeEach(() => {
     fileMtimes: new Map([[PATH, { canReloadMtime: 0, lastSaveMtime: 1000 }]]),
     openFiles: new Map([[PATH, "old"]]),
   });
+  useUIStore.setState({ conflictModal: null, conflictsWaiting: [] });
   vi.spyOn(logger, "warn").mockImplementation(() => {});
 });
 
@@ -153,5 +160,98 @@ describe("reloadRewrittenFile", () => {
     aSurfaceThatThrows();
     disk.text = "new";
     await expect(reloadRewrittenFile(PATH)).resolves.toBeUndefined();
+  });
+});
+
+describe("followDiskIfChanged", () => {
+  // What fails this: installing a read whatever came in while it ran, or standing down.
+  it("reads again when a newer text came in during the read", async () => {
+    tab();
+    disk.text = "older read";
+    disk.during = () => {
+      useFileStore.getState().noteDiskText(PATH, "saved");
+      disk.text = "newest";
+    };
+    await followDiskIfChanged(PATH);
+    expect(useFileStore.getState().openFiles.get(PATH)).toBe("newest");
+  });
+
+  // What fails this: leaving a tab with unsaved edits as it is and nothing more — no watcher event
+  // raised the guard, so its next auto-save writes over the change.
+  it("holds the saves of an unsaved tab the disk moved under, and asks", async () => {
+    tab(true);
+    disk.text = "changed outside";
+    await followDiskIfChanged(PATH);
+    expect(shouldDeferSave(useFileStore.getState().getFileMtime(PATH))).toBe(
+      true,
+    );
+    expect(useUIStore.getState().conflictModal?.filePath).toBe(PATH);
+    expect(useFileStore.getState().openFiles.get(PATH)).toBe("old");
+  });
+
+  // What fails this: standing down when leaving the dirty tab put its edits in `openFiles` during
+  // the read — the change is never asked about.
+  it("still asks when leaving the unsaved tab changed its cache during the read", async () => {
+    tab(true);
+    disk.text = "changed outside";
+    disk.during = () =>
+      useFileStore.getState().setFileContent(PATH, "typed, not saved");
+    await followDiskIfChanged(PATH);
+    expect(useUIStore.getState().conflictModal?.filePath).toBe(PATH);
+  });
+
+  // What fails this: the "disk is what the tab shows" shortcut ahead of the unsaved judgement — a
+  // write the tab never took (an embed's, which `openFiles` records) slips past the guard.
+  it("asks for an unsaved tab even when its cache already holds the disk text", async () => {
+    tab(true);
+    useFileStore.getState().setFileContent(PATH, "changed outside");
+    disk.text = "changed outside";
+    await followDiskIfChanged(PATH);
+    expect(useUIStore.getState().conflictModal?.filePath).toBe(PATH);
+  });
+
+  // What fails this: judging the disk against the tab's text — a background tab's cache holds its
+  // unsaved edits, so the disk always reads as moved.
+  it("asks nothing when the disk is the text the app last knew", async () => {
+    tab(true);
+    useFileStore.getState().setFileContent(PATH, "typed, not saved");
+    disk.text = "old";
+    await followDiskIfChanged(PATH);
+    expect(useUIStore.getState().conflictModal).toBeNull();
+  });
+
+  // What fails this: asking with nothing to judge by.
+  it("asks nothing when the app has no disk text for the file", async () => {
+    tab(true);
+    useFileStore.setState({ diskTexts: new Map() });
+    disk.text = "changed outside";
+    await followDiskIfChanged(PATH);
+    expect(useUIStore.getState().conflictModal).toBeNull();
+  });
+
+  // What fails this: raising the guard again over one the watcher raised — lowered to just past the
+  // last save, the conflict would be asked about an older change.
+  it("keeps a guard already raised", async () => {
+    tab(true);
+    useFileStore.setState({
+      fileMtimes: new Map([
+        [PATH, { canReloadMtime: 5000, lastSaveMtime: 1000 }],
+      ]),
+    });
+    disk.text = "changed outside";
+    await followDiskIfChanged(PATH);
+    expect(useFileStore.getState().getFileMtime(PATH)?.canReloadMtime).toBe(
+      5000,
+    );
+    expect(useUIStore.getState().conflictModal?.externalMtime).toBe(5000);
+  });
+
+  // What fails this: applying outside the error boundary — the rename's loop over the files it
+  // left stops there, and the links are never refreshed.
+  it("logs a surface that fails to take the text instead of throwing", async () => {
+    tab();
+    aSurfaceThatThrows();
+    disk.text = "new";
+    await expect(followDiskIfChanged(PATH)).resolves.toBeUndefined();
   });
 });

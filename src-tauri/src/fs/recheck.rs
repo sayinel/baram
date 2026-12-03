@@ -96,6 +96,32 @@ pub(crate) async fn still_unchanged(path: &str, expected: Expected<'_>) -> Resul
     .map_err(|e| FsError::ReadError(std::io::Error::other(e.to_string())))?
 }
 
+/// #838 The text a note holds now, read after a write to it was refused (it changed since the
+/// caller's read), for the index to follow the disk. `None` when the path is gone or no longer a
+/// regular file (a FIFO, a folder): neither is a note a build indexes. Opened as the recheck opens
+/// (`open_for_recheck`), so a FIFO swapped in cannot hold the rename. A link is followed, as the
+/// rename's first read of the file was. `InvalidData` when the bytes are not UTF-8.
+pub(crate) async fn read_note_now(path: &str) -> std::io::Result<Option<String>> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut file = match open_for_recheck(Path::new(&path)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if !file.metadata()?.is_file() {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))
+    })
+    .await
+    .map_err(|e| std::io::Error::other(e.to_string()))?
+}
+
 /// Whether two paths name one object: the same volume and file ID. `false` when either cannot be
 /// looked at, or the platform or volume gives no ID. Two spellings that a volume folds together
 /// (`Archive/` and `archive/` where case is folded) are one object.

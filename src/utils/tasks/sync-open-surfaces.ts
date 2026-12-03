@@ -17,8 +17,10 @@
 import type { TaskEntry } from "../../ipc/types";
 import type { Editor } from "@tiptap/react";
 
+import { askAboutConflictNow } from "../../hooks/conflict-turns";
+import { shouldDeferSave } from "../../hooks/use-auto-save";
 import { readFile } from "../../ipc/invoke";
-import { useEditorStore } from "../../stores/editor/editor";
+import { isTabUnsaved, useEditorStore } from "../../stores/editor/editor";
 import { useFileStore } from "../../stores/file/file";
 import { patchEditorContent } from "../editor/patch-editor-content";
 import {
@@ -290,6 +292,41 @@ export async function reloadRewrittenFile(path: string): Promise<void> {
   });
 }
 
+/**
+ * #838 A rename's file the backend did NOT rewrite, brought into its clean open surfaces when the
+ * disk now differs from what they show: a referrer whose rewrite was refused because it changed
+ * meanwhile, or the renamed note whose own rewrite was. The change itself may have been heard
+ * before the rename moved the tab to the note's new path, and then nothing would bring it in —
+ * the tab would show the old text, and its next save would write that over the change.
+ *
+ * A tab with unsaved edits keeps them, and is judged first, against the text the app last knew to
+ * be on disk (`diskTexts`) — not against `openFiles`, which may hold those edits or a write the tab
+ * never took. If the disk moved past it, its saves are held and the conflict is asked, as the
+ * watcher would have (`holdForConflict`) — the watcher may never have heard of it.
+ */
+export async function followDiskIfChanged(path: string): Promise<void> {
+  if (useFileStore.getState().openFiles.get(path) === undefined) return;
+  await readCurrent(path, ({ before, text }) => {
+    try {
+      const { sourceEditedTabs, tabs } = useEditorStore.getState();
+      const unsaved = tabs.some(
+        (tab) => tab.filePath === path && isTabUnsaved(tab, sourceEditedTabs),
+      );
+      if (unsaved) {
+        if (before.disk !== undefined && text !== before.disk) {
+          holdForConflict(path);
+        }
+        return;
+      }
+      if (text !== before.shown) {
+        syncCleanSurfacesAfterReferrerRewrite(path, text);
+      }
+    } catch (err) {
+      logger.warn("[sync] could not follow", path, err);
+    }
+  });
+}
+
 /** How many reads `readCurrent` takes before it leaves a file that keeps changing to the watcher. */
 const READ_ATTEMPTS = 3;
 
@@ -345,4 +382,18 @@ function readStillCurrent(
 ): boolean {
   const now = recordedTexts(path);
   return now.shown === before.shown && now.disk === before.disk;
+}
+
+/**
+ * #838 The disk moved past what a tab with unsaved edits descends from, and nothing told the
+ * watcher's conflict path. Its saves are held (`shouldDeferSave`) — past the last save, as the
+ * second window does without a watcher mtime (`FileEditorLayout.tsx`) — and the conflict is asked.
+ */
+function holdForConflict(path: string): void {
+  const { getFileMtime, updateCanReloadMtime } = useFileStore.getState();
+  const entry = getFileMtime(path);
+  if (!shouldDeferSave(entry)) {
+    updateCanReloadMtime(path, (entry?.lastSaveMtime ?? 0) + 1);
+  }
+  askAboutConflictNow(path);
 }
