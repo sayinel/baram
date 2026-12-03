@@ -73,6 +73,39 @@ pub async fn write_file_if_unchanged(
         .map_err(|e| FsError::ReadError(std::io::Error::other(e.to_string())))?
 }
 
+/// Whether `path` still holds what the caller read, by the write's own comparison and last look,
+/// without writing. The archive asks before it appends lines it will then cut from the source:
+/// a source that already changed would refuse the cut and leave the lines in two files.
+pub(crate) async fn still_unchanged(path: &str, expected: Expected<'_>) -> Result<bool, FsError> {
+    let expected = match expected {
+        Expected::Content(text) => Held::Content(text.as_bytes().to_vec()),
+        Expected::Absent => Held::Absent,
+    };
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let target = Path::new(&path);
+        #[cfg(test)]
+        seam::reach(target, seam::Stage::BeforeRecheck);
+        match still_as_read(target, &expected) {
+            Ok(seen) => still_there(target, &seen),
+            Err(FsError::ChangedSinceRead(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    })
+    .await
+    .map_err(|e| FsError::ReadError(std::io::Error::other(e.to_string())))?
+}
+
+/// Whether two paths name one object: the same volume and file ID. `false` when either cannot be
+/// looked at, or the platform or volume gives no ID. Two spellings that a volume folds together
+/// (`Archive/` and `archive/` where case is folded) are one object.
+pub(crate) fn same_object(a: &Path, b: &Path) -> bool {
+    match (observe_path(a), observe_path(b)) {
+        (Ok(a), Ok(b)) => a.id.is_some() && a.id == b.id,
+        _ => false,
+    }
+}
+
 /// The new text, written next to the target. Removed on drop unless it landed, so a refusal, a
 /// failed rename, a panic or a dropped future leaves no `*.tmp` behind.
 struct TmpFile {

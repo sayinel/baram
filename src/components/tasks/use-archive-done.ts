@@ -19,7 +19,7 @@ import type { Editor } from "@tiptap/react";
 
 import { useTranslation } from "../../i18n/useTranslation";
 import { archiveTaskLines, readFile } from "../../ipc/invoke";
-import { useEditorStore } from "../../stores/editor/editor";
+import { isTabUnsaved, useEditorStore } from "../../stores/editor/editor";
 import { refreshFileTasks } from "../../stores/tasks/task-store";
 import { showAlert, showConfirm } from "../../utils/confirm-dialog";
 import { logger } from "../../utils/logger";
@@ -217,6 +217,10 @@ function isoDate(now: Date): string {
  * 동기화 자체는 §313의 공용 경로(`syncOpenSurfacesAfterFileRewrite`)가 한다 — 그쪽이
  * `CONTENT_SYNC_META`를 달아 보내므로 자동 저장이 이 변경을 사용자 편집으로 오해하지
  * 않는다. 여기서 하는 일은 디스크를 다시 읽어 그 함수에 넘기는 것뿐이다.
+ *
+ * #838 시작 전 관문(`findBlockingTab`)은 실행 **전**의 상태다. 아카이브가 도는 사이 그 탭에
+ * 쓰기 시작했으면 지금 덮을 때 그 편집이 사라진다 — 반영하는 순간 다시 묻고, 저장 안 된
+ * 탭이면 두고 간다(바뀐 디스크는 워처가 그 탭의 바깥 변경으로 알린다).
  */
 async function reloadOpenSurfaces(
   path: string,
@@ -228,7 +232,17 @@ async function reloadOpenSurfaces(
   if (!open) return;
 
   try {
-    syncOpenSurfacesAfterFileRewrite(path, await readFile(path), editor);
+    const text = await readFile(path);
+    // 읽기를 기다린 뒤에 묻는다 — 그 사이에 시작한 편집도 지키도록.
+    const { sourceEditedTabs, tabs } = useEditorStore.getState();
+    const unsaved = tabs.some(
+      (tab) => tab.filePath === path && isTabUnsaved(tab, sourceEditedTabs),
+    );
+    if (unsaved) {
+      logger.warn("[tasks] archive: left an unsaved tab as it was", path);
+      return;
+    }
+    syncOpenSurfacesAfterFileRewrite(path, text, editor);
   } catch (err) {
     // 다시 읽지 못해도 이동 자체는 끝났다. 워처가 뒤따라 갱신한다.
     logger.warn("[tasks] archive: could not reload", path, err);
@@ -250,6 +264,9 @@ async function report(r: ArchiveOutcome, t: Translate): Promise<void> {
   }
   if (r.failed > 0) {
     lines.push(t("tasks.archive.failed", { count: String(r.failed) }));
+  }
+  if (r.duplicated > 0) {
+    lines.push(t("tasks.archive.duplicated", { count: String(r.duplicated) }));
   }
   // `skipped`는 말하지 않는다. 대부분의 조건은 프런트도 같은 표로 걸렀으므로 보통 0이다.
   // 0이 아닌 정당한 경우가 하나 있다: 자식을 거느린 부모는 파일을 봐야 알 수 있어 Rust만

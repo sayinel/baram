@@ -14,9 +14,17 @@ export interface ArchiveItem {
 export interface ArchiveOutcome {
   /** 실제로 옮겨진 줄 수 */
   archived: number;
+  /**
+   * #838 아카이브에 붙였지만 원본에서 지우지 못한 줄 — 원본이 그 사이 바뀌었거나 다시 쓰지 못해
+   * 이제 두 파일에 있다. 잃은 줄은 없다.
+   */
+  duplicated: number;
   /** I/O 실패로 옮기지 못한 줄 */
   failed: number;
-  /** 바이트가 바뀐 파일 전부(원본 + 대상) — 호출자가 이만큼만 다시 읽는다 */
+  /**
+   * 다시 읽을 파일 전부 — 이번에 쓴 원본 · 대상과, 쓰려다 그 사이 바뀐 것을 본 원본 · 대상.
+   * 호출자가 이만큼만 다시 읽는다.
+   */
   paths: string[];
   /** 자격 미달로 그냥 둔 줄 — 경과일 미달, `✅` 없음, 들여쓴 항목, 이미 제자리 */
   skipped: number;

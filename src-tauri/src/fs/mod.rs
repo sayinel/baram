@@ -9,6 +9,7 @@ pub mod media;
 pub use copy_dir::{copy_dir_all, CopyDirReport};
 #[cfg(test)]
 pub(crate) use recheck::seam;
+pub(crate) use recheck::{same_object, still_unchanged};
 pub use recheck::{write_file_if_unchanged, Expected};
 pub use walk_rules::{is_hidden_name, is_note_name, is_skipped_relative};
 

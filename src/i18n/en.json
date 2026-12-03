@@ -1507,6 +1507,7 @@
   "tasks.archive.action": "Archive completed tasks",
   "tasks.archive.confirm": "Move {count} completed task(s) finished more than {days} days ago into tasks/archive/YYYY-MM.md? They stay indexed and searchable.",
   "tasks.archive.confirmButton": "Archive",
+  "tasks.archive.duplicated": "{count} task(s) were copied to the archive, but their original file changed meanwhile or could not be rewritten, so it was left as it was. Compare the two files before removing anything.",
   "tasks.archive.error": "Couldn't archive. Nothing was moved — see the log.",
   "tasks.archive.failed": "Couldn't archive {count} task(s). See the log.",
   "tasks.archive.noHome": "Set a tasks home first — archiving needs a place to move things to. Settings › Tasks.",
