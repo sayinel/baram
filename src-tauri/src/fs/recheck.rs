@@ -863,4 +863,113 @@ mod tests {
         assert!(a.id.is_some());
         assert_ne!(a.id, b.id);
     }
+
+    /// The plain `write_file(` calls in a file's text, trimmed, outside its test-only modules: a
+    /// top-level `mod … {` right under `#[cfg(test)]` or `#[cfg(all(test, …))]`, up to the first line
+    /// that is `}` alone. Any other gate (`not(test)`, `any(test, …)`) may compile outside tests and
+    /// is scanned; so is what follows a test module.
+    fn writer_calls(text: &str) -> Vec<&str> {
+        const CALL: &str = concat!("write_file", "(");
+        let mut gated = false;
+        let mut inside = false;
+        let mut out = Vec::new();
+        for line in text.lines() {
+            if inside {
+                inside = line != "}";
+                continue;
+            }
+            if gated && line.contains("mod ") && line.ends_with('{') {
+                inside = true;
+                gated = false;
+                continue;
+            }
+            gated = line == "#[cfg(test)]" || line.starts_with("#[cfg(all(test,");
+            if line.contains(CALL) && !line.contains(concat!("fn ", "write_file", "(")) {
+                out.push(line.trim());
+            }
+        }
+        out
+    }
+
+    /// Fails if the scan stops at the first test module (a writer after it passes unseen), skips a
+    /// module whose gate does not require tests, knows only `mod tests` (`fs/mod.rs` has four test
+    /// modules), or counts the definition as a caller.
+    #[test]
+    fn the_scan_skips_only_test_modules() {
+        let text = concat!(
+            "pub async fn write_file(path: &str) {}\n",
+            "#[cfg(test)]\n",
+            "mod tests {\n",
+            "    write_file(\"in a test\");\n",
+            "}\n",
+            "#[cfg(all(test, unix))]\n",
+            "mod unix_tests {\n",
+            "    write_file(\"in a unix test\");\n",
+            "}\n",
+            "#[cfg(not(test))]\n",
+            "mod live {\n",
+            "    write_file(\"not a test\");\n",
+            "}\n",
+            "fn after() { write_file(\"after the tests\"); }\n",
+        );
+        assert_eq!(
+            writer_calls(text),
+            vec![
+                "write_file(\"not a test\");",
+                "fn after() { write_file(\"after the tests\"); }",
+            ]
+        );
+    }
+
+    /// #838 Every Rust writer that read a note and writes it back goes through
+    /// `write_file_if_unchanged`. A plain `write_file(` call is allowed only where there is no read
+    /// to compare with: the webview's save and the plugin broker. Fails if one of the nine writers
+    /// goes back to `write_file`, or a tenth starts with it — in `fs/` too, outside test modules
+    /// (`writer_calls`). It does not see a writer that writes a note with `tokio::fs::write` or
+    /// `std::fs::write` directly, nor a call inside a test module.
+    #[test]
+    fn only_writers_with_no_read_write_without_the_recheck() {
+        const ALLOWED: &[(&str, &str)] = &[
+            (
+                "commands/fs_cmd.rs",
+                "crate::fs::write_file(&path, &content)",
+            ),
+            (
+                "commands/plugin_cmd.rs",
+                "crate::fs::write_file(authorized_path_str(&resolved)?, &content)",
+            ),
+        ];
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut calls = Vec::new();
+        collect(&src, &src, &mut calls);
+        let calls: Vec<(&str, &str)> = calls
+            .iter()
+            .map(|(file, line)| (file.as_str(), line.as_str()))
+            .collect();
+        assert_eq!(calls, ALLOWED);
+
+        fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
+            let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().collect();
+            entries.sort_by_key(|e| e.path());
+            for entry in entries {
+                let path = entry.path();
+                if path.is_dir() {
+                    collect(root, &path, out);
+                    continue;
+                }
+                if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                    continue;
+                }
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let text = std::fs::read_to_string(&path).unwrap();
+                for line in writer_calls(&text) {
+                    out.push((rel.clone(), line.to_owned()));
+                }
+            }
+        }
+    }
 }

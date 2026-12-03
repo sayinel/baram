@@ -379,7 +379,8 @@ export interface RenameResult {
    *  block ID rename. */
   moved: MovedFile[];
   /** Files the rename cannot vouch for — each MAY still spell the old name:
-   *  a referrer that could not be read, written or resolved; one the index
+   *  a referrer that could not be read, written or resolved, or that changed
+   *  after it was read (#838, left as it is); one the index
    *  named that holds nothing to rename now (issue 668). For a file rename
    *  only (issue 678): a file holding links (wikilinks, block references)
    *  that cannot spell the new file name — it is in `updatedFiles` too when

@@ -179,6 +179,10 @@ pub async fn read_file(path: &str) -> Result<String, FsError> {
 /// 원자적 파일 쓰기 (§3.6: tmp → rename)
 /// Unique tmp suffix per call prevents concurrent writes from overwriting
 /// each other's tmp file (auto-save vs manual-save race).
+///
+/// #838 It replaces whatever the target holds by then. A writer that read the target and writes
+/// a changed copy uses `write_file_if_unchanged` (`recheck.rs`) instead; this one is left to the
+/// callers with no read to compare with — the webview's save and the plugin broker.
 pub async fn write_file(path: &str, content: &str) -> Result<(), FsError> {
     StagedWrite::stage(path, content).await?.land().await
 }

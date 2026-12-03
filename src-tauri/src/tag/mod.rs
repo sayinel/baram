@@ -284,6 +284,9 @@ fn rename_in_note(content: &str, old: &str, new: &str) -> (String, usize) {
 ///
 /// Prefix rename: renaming `project` also renames `project/baram` → `new/baram`.
 ///
+/// #838 A note is written only if it is still as read (`fs::write_file_if_unchanged`); the result
+/// names the notes rewritten, left and not read (`RenameTagResult`).
+///
 /// §56m Both names lose every leading `#` first (`bare_tag`), whatever the caller passed; a
 /// name of only `#`s is then empty and refused. Names are compared as written (case counts).
 ///

@@ -188,7 +188,7 @@ baram/
     `own_block_reference_lines`(같은 stem 예외가 새 종류의 자기 참조를 놓치면 과소 계수) → 블록 참조 문법이면 프런트의 사본 `src/pipeline/block-id.ts` 의 `BLOCK_REF_RE`(블록을 정의한 노트 자신의 참조는 `block-id-rename-markdown.ts` 가 이것으로 고쳐 쓴다) → `src/ipc/types.ts` 의 `BacklinkEntry.linkType` 주석(wire 값 목록). ② 의 판정은 두 층이다 — 이름만 보는 `…_can_spell`(노트는 stem, 다른 파일은 확장자까지 쓴 이름 — `RenameTarget::new_stem`. 본체는 문자 열거가 아니라
     `link_reads_back_as_the_file`)과, 두 패스가 낸 내용을 `extract_links` 로 **되읽는** `index_reads_the_rename_back`(`LinkPasses::rewrite`).
     술어를 통과한 stem 도 referrer 줄의 백틱과 짝을 지어 링크를 literal 로 만들 수 있고, 그건 stem 이 아니라 **줄**의 성질이라 되읽어야 보인다. ③ 의 `skipped.push` 는 한 곳이
-    아니다 — `rename/referrers.rs` 에 referrer 의 원인 여섯(읽기 실패 · 덮는 context 없음 · `left_behind` · 낡은 index · vault 밖 resolve · 쓰기 실패)에 일곱 자리
+    아니다 — `rename/referrers.rs` 에 referrer 의 원인 일곱(읽기 실패 · 덮는 context 없음 · `left_behind` · 낡은 index · vault 밖 resolve · 읽은 뒤 바뀜(#838) · 쓰기 실패)에 여덟 자리
     (`left_behind` 는 고쳐 쓴 파일과 못 고친 파일에서 한 번씩)와 `rename/passes.rs`(rename 되는 노트), 그리고 `rename/file.rs` 가 결과에 합치는 둘 —
     `rename/markdown_referrers.rs` 가 돌려주는 노트와 `rename/pdf_highlights.rs` 의 `carried.skipped`(짝 노트 rename 의 결과, 남은 짝 노트, 남은 사이드카);
     `LinkPasses` 는 `left_behind` 플래그만 세운다
