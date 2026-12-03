@@ -402,6 +402,15 @@ export interface RenameResult {
 export interface RenameTagResult {
   filesModified: number;
   occurrencesReplaced: number;
+  /**
+   * #838 Files that held the old name but were left as they were: they changed after they were
+   * read, or the write failed. They still use it.
+   */
+  skippedFiles: string[];
+  /** #838 Files that could not be read (or whose path is not UTF-8): not looked at. */
+  uncheckedFiles: string[];
+  /** #838 The files rewritten — the panel brings exactly these into their open tabs. */
+  updatedFiles: string[];
 }
 
 /** §86 Flat merged settings: global → vault → (future) frontmatter. */

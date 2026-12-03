@@ -35,6 +35,15 @@ pub struct TagEntry {
 pub struct RenameTagResult {
     pub files_modified: usize,
     pub occurrences_replaced: usize,
+    /// #838 The files rewritten, as read and written: the panel brings exactly these into
+    /// their open tabs.
+    pub updated_files: Vec<String>,
+    /// #838 Files that held the old name but were left as they were: they changed after they were
+    /// read (`fs::write_file_if_unchanged` refused), or the write failed. They still use it.
+    pub skipped_files: Vec<String>,
+    /// #838 Files that could not be looked at: unreadable, or a path that is not UTF-8 (written
+    /// lossily, the name would point at another file). Whether they hold the name is unknown.
+    pub unchecked_files: Vec<String>,
 }
 
 pub async fn get_vault_tags(root_path: &str) -> Result<Vec<TagEntry>, TagError> {
@@ -327,6 +336,9 @@ pub async fn rename_tag(
         return Ok(RenameTagResult {
             files_modified: 0,
             occurrences_replaced: 0,
+            updated_files: Vec::new(),
+            skipped_files: Vec::new(),
+            unchecked_files: Vec::new(),
         });
     }
 
@@ -335,36 +347,63 @@ pub async fn rename_tag(
         .await
         .map_err(|e| TagError::Custom(e.to_string()))?;
 
-    let mut files_modified = 0usize;
-    let mut occurrences_replaced = 0usize;
+    let mut result = RenameTagResult {
+        files_modified: 0,
+        occurrences_replaced: 0,
+        updated_files: Vec::new(),
+        skipped_files: Vec::new(),
+        unchecked_files: Vec::new(),
+    };
 
     for file_path in &md_files {
-        let content = match tokio::fs::read_to_string(file_path).await {
+        // One spelling for the read, the comparison and the write.
+        let Some(path) = file_path.to_str() else {
+            log::warn!(
+                "[rename_tag] {} is not UTF-8; left unchecked",
+                file_path.display()
+            );
+            result
+                .unchecked_files
+                .push(file_path.to_string_lossy().into_owned());
+            continue;
+        };
+        let content = match tokio::fs::read_to_string(path).await {
             Ok(c) => c,
-            Err(_) => continue,
+            Err(e) => {
+                log::warn!("[rename_tag] cannot read {path}: {e}");
+                result.unchecked_files.push(path.to_owned());
+                continue;
+            }
         };
 
         let (new_content, count) = rename_in_note(&content, old_tag, new_tag);
-
-        if new_content != content {
-            if let Err(e) = crate::fs::write_file(&file_path.to_string_lossy(), &new_content).await
-            {
-                log::warn!(
-                    "[rename_tag] Failed to write {}: {}",
-                    file_path.display(),
-                    e
-                );
-                continue;
+        if new_content == content {
+            continue;
+        }
+        match crate::fs::write_file_if_unchanged(
+            path,
+            crate::fs::Expected::Content(&content),
+            &new_content,
+        )
+        .await
+        {
+            Ok(()) => {
+                result.files_modified += 1;
+                result.occurrences_replaced += count;
+                result.updated_files.push(path.to_owned());
             }
-            files_modified += 1;
-            occurrences_replaced += count;
+            Err(e) => {
+                if matches!(e, crate::fs::FsError::ChangedSinceRead(_)) {
+                    log::warn!("[rename_tag] {path} changed since it was read; left as it was");
+                } else {
+                    log::warn!("[rename_tag] cannot write {path}: {e}");
+                }
+                result.skipped_files.push(path.to_owned());
+            }
         }
     }
 
-    Ok(RenameTagResult {
-        files_modified,
-        occurrences_replaced,
-    })
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -383,6 +422,63 @@ mod tests {
         tokio::fs::read_to_string(d.path().join("a.md"))
             .await
             .unwrap()
+    }
+
+    /// #838 A note that changed after it was read is left as it was and reported; the other note
+    /// is renamed and listed as rewritten. Fails if the rename writes with plain `write_file` (the
+    /// other edit is lost) or drops either list.
+    #[tokio::test]
+    async fn a_note_changed_since_the_read_is_left_and_reported() {
+        let (d, root) = vault("#old 하나\n").await;
+        let b = d.path().join("b.md");
+        std::fs::write(&b, "#old 둘\n").unwrap();
+        let a = d.path().join("a.md");
+        crate::fs::seam::at(&a, crate::fs::seam::Stage::BeforeRecheck, {
+            let a = a.clone();
+            move || std::fs::write(&a, "#old 고친 하나\n").unwrap()
+        });
+
+        let r = rename_tag(&root, "old", "new").await.unwrap();
+
+        assert_eq!((r.files_modified, r.occurrences_replaced), (1, 1));
+        assert_eq!(r.skipped_files, vec![a.to_string_lossy().into_owned()]);
+        assert_eq!(r.updated_files, vec![b.to_string_lossy().into_owned()]);
+        assert!(r.unchecked_files.is_empty());
+        assert_eq!(read(&d).await, "#old 고친 하나\n");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "#new 둘\n");
+        assert_eq!(crate::fs::seam::pending(&a), 0);
+    }
+
+    /// #838 A note that cannot be read is listed as unchecked, not passed over in silence.
+    #[tokio::test]
+    async fn a_note_that_cannot_be_read_is_listed_as_unchecked() {
+        let (d, root) = vault("#old\n").await;
+        let c = d.path().join("c.md");
+        std::fs::write(&c, b"#old \xff\n").unwrap();
+
+        let r = rename_tag(&root, "old", "new").await.unwrap();
+
+        assert_eq!(r.unchecked_files, vec![c.to_string_lossy().into_owned()]);
+        assert_eq!(std::fs::read(&c).unwrap(), b"#old \xff\n");
+        assert_eq!(r.files_modified, 1);
+    }
+
+    /// #838 A file name that is not UTF-8 is unchecked: written under its lossy spelling, the
+    /// renamed text would land in a new file `\u{FFFD}.md` and leave the note as it was. Linux
+    /// only — APFS refuses such a name.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_file_name_that_is_not_utf8_is_unchecked() {
+        use std::os::unix::ffi::OsStrExt;
+        let (d, root) = vault("#old\n").await;
+        let odd = d.path().join(std::ffi::OsStr::from_bytes(b"\xff.md"));
+        std::fs::write(&odd, "#old\n").unwrap();
+
+        let r = rename_tag(&root, "old", "new").await.unwrap();
+
+        assert_eq!(r.unchecked_files, vec![odd.to_string_lossy().into_owned()]);
+        assert_eq!(std::fs::read_to_string(&odd).unwrap(), "#old\n");
+        assert!(!d.path().join("\u{FFFD}.md").exists());
     }
 
     /// ‼️ `rename_tag`은 태그 어휘를 **또 한 벌** 갖고 있다: 경계를 문자 클래스가 아니라

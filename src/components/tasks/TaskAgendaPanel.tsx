@@ -140,7 +140,6 @@ export function TaskAgendaPanel() {
   // 펼쳐 둔 사용자가 같은 버튼에서 다른 개수를 본다.
   const archive = useArchiveDone({
     afterDays: tasksArchiveAfterDays,
-    editor,
     // §312.1 배수구는 단일 루트 조작이라 범위가 "태스크 홈"일 때만 켠다 — 화면에 세
     // vault가 보이는데 버튼이 그중 하나만 건드리면 숨은 규칙이 된다.
     enabled: tasksScanScope === "tasksHome",

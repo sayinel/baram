@@ -17,6 +17,7 @@
 import type { TaskEntry } from "../../ipc/types";
 import type { Editor } from "@tiptap/react";
 
+import { readFile } from "../../ipc/invoke";
 import { useEditorStore } from "../../stores/editor/editor";
 import { useFileStore } from "../../stores/file/file";
 import { patchEditorContent } from "../editor/patch-editor-content";
@@ -94,6 +95,10 @@ export function syncOpenSurfacesAfterDiskWrite(
  * dirty 탭은 건너뛴다. 그 캐시는 저장되지 않은 편집을 들고 있고, 낡음 표시를 달면 탭
  * 전환이 그것을 버린다 — 위 함수와 같은 이유다. 아카이브는 애초에 dirty 탭이 있으면
  * 시작하지 않지만(`findBlockingTab`), 판정과 쓰기 사이에 탭이 dirty가 될 수는 있다.
+ *
+ * #838 아카이브와 태그 rename 은 이제 이 함수가 아니라 `reloadRewrittenFile` 로 반영한다 — 소스 모드
+ * 버퍼까지 맞추고, 에디터를 반영하는 순간에 찾는 쪽이다. 여기를 부르는 곳은 캡처 붙이기
+ * (`capture-append.ts`) 하나이고, 그 `editor` 는 호출자가 읽기 · 쓰기를 기다리기 전에 넘긴 것이다.
  */
 export function syncOpenSurfacesAfterFileRewrite(
   path: string,
@@ -258,4 +263,86 @@ export function syncCleanSurfacesAfterReferrerRewrite(
     }
   }
   return true;
+}
+
+/**
+ * #838 A file Rust rewrote on disk (an archive run, a tag rename), brought into the surfaces that
+ * show it. The surfaces are those of `syncCleanSurfacesAfterReferrerRewrite`, resolved when the text
+ * arrives — not an editor the caller held when it began: the user may have switched tabs during the
+ * run, and an editor taken then would get another tab's text. A tab with unsaved edits is left as it
+ * is; the watcher's echo of the write asks about it. Asked after the read, so an edit begun during
+ * the run is kept too.
+ *
+ * The file is read until no newer text came in while it was read (`readCurrent`). Logged, not
+ * thrown, when it cannot be read or applied: the write itself is done, and the caller goes on to the
+ * next file and its report.
+ */
+export async function reloadRewrittenFile(path: string): Promise<void> {
+  if (!useEditorStore.getState().tabs.some((tab) => tab.filePath === path)) {
+    return;
+  }
+  await readCurrent(path, ({ text }) => {
+    try {
+      syncCleanSurfacesAfterReferrerRewrite(path, text);
+    } catch (err) {
+      logger.warn("[sync] could not reload", path, err);
+    }
+  });
+}
+
+/** How many reads `readCurrent` takes before it leaves a file that keeps changing to the watcher. */
+const READ_ATTEMPTS = 3;
+
+/**
+ * #838 Reads the file and hands the text to `apply`, read again while a newer reload or save landed
+ * during the read (`readStillCurrent`): the newest read wins, so of two overlapping reads the later
+ * never gives way to the earlier. ‼️ `apply` runs in the continuation that found the read current,
+ * with no wait between: handed back to the caller across an `await`, two reads that end in one turn
+ * would both pass the check before either applied, and the older could land last. Nothing is applied
+ * when the file cannot be read, or keeps changing — the watcher follows it then.
+ */
+async function readCurrent(
+  path: string,
+  apply: (read: {
+    before: ReturnType<typeof recordedTexts>;
+    text: string;
+  }) => void,
+): Promise<void> {
+  for (let attempt = 0; attempt < READ_ATTEMPTS; attempt += 1) {
+    const before = recordedTexts(path);
+    let text: string;
+    try {
+      text = await readFile(path);
+    } catch (err) {
+      logger.warn("[sync] could not read", path, err);
+      return;
+    }
+    if (readStillCurrent(path, before)) {
+      apply({ before, text });
+      return;
+    }
+  }
+  logger.warn("[sync] kept changing while it was read", path);
+}
+
+/** What the app holds for `path` before a read: the text its tabs show, and the disk text. */
+function recordedTexts(path: string): {
+  disk: string | undefined;
+  shown: string | undefined;
+} {
+  const { diskTexts, openFiles } = useFileStore.getState();
+  return { disk: diskTexts.get(path), shown: openFiles.get(path) };
+}
+
+/**
+ * #838 Whether a read that began at `before` is still the newest news of the file. A reload or a save
+ * that landed while it ran moved one of the two records: installed now, the read would go over it
+ * and become the base of the next save, so it is taken again (`readCurrent`).
+ */
+function readStillCurrent(
+  path: string,
+  before: ReturnType<typeof recordedTexts>,
+): boolean {
+  const now = recordedTexts(path);
+  return now.shown === before.shown && now.disk === before.disk;
 }
