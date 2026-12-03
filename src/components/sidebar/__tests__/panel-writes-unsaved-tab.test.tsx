@@ -99,10 +99,12 @@ import { TagPanel } from "../TagPanel";
 
 const NOTE = "/v/note.md";
 const OTHER = "/v/other.md";
+const CODE = "/v/code.txt";
 const ON_DISK = "# NOTE\n\nbody #old\n";
 /** `ON_DISK` with "x" typed at the start of the heading. */
 const MINE = "# xNOTE\n\nbody #old\n";
 const OTHER_TEXT = "# OTHER\n\nother #old\n";
+const CODE_TEXT = "line one\n\ncode #old here\n";
 
 const rename = (text: string) => text.split("#old").join("#new");
 
@@ -164,7 +166,7 @@ function mountApp() {
       setFindReplaceMode: vi.fn(),
       setFindReplaceOpen: vi.fn(),
     });
-    return { activeEditor, keepalive };
+    return { activeEditor, keepalive, source };
   });
 }
 
@@ -453,6 +455,30 @@ describe(
 
       expect(serializeLiveDoc(editor)).toBe(rename(ON_DISK));
       expect(useUIStore.getState().conflictModal).toBeNull();
+      expect(useUIStore.getState().toast).toBeNull();
+    });
+
+    // A non-markdown file the search matches (an include filter such as `*.txt`) is shown in a code
+    // buffer, which never enters `sourceModeTabs`. What fails this: a sync that leaves that buffer
+    // alone. The watcher's echo then reads the old buffer as unsaved edits — a "your unsaved edits
+    // were kept" warning — and the buffer's next save writes the old text back.
+    it("shows the replacement in an open code file's buffer, and warns about nothing", async () => {
+      disk.set(CODE, CODE_TEXT);
+      useFileStore.getState().setFileContent(CODE, CODE_TEXT);
+      useFileStore.getState().noteDiskText(CODE, CODE_TEXT);
+      useEditorStore.setState({
+        tabs: [fileTab("t1", NOTE), fileTab("t5", CODE)],
+      });
+      app = mountApp();
+      const buffer = () => app!.result.current.source.getSourceBuffer("t5");
+      await installed("t1");
+      show("t5");
+      await waitFor(() => expect(buffer()).toBe(CODE_TEXT));
+
+      await replaceAllInPanel();
+
+      expect(writesTo(CODE)).toEqual([rename(CODE_TEXT)]);
+      expect(buffer()).toBe(rename(CODE_TEXT));
       expect(useUIStore.getState().toast).toBeNull();
     });
 

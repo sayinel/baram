@@ -227,11 +227,14 @@ export function GlobalSearch() {
   //
   // §3.6 Each file written here, by this and by Replace All, is brought in line on the tabs that
   // show it as a rename's rewrite of a linking note is (`syncCleanSurfacesAfterReferrerRewrite`),
-  // right after its write: a tab with nothing unsaved takes the new text, and one with unsaved
-  // edits keeps them while the watcher's report of the write asks about it in the conflict modal
-  // (`judgeChange`). The text replaced is the file store's copy, and the active tab's copy has
-  // none of the keystrokes since the tab was last saved or left (neither writes it), so the file
-  // written lacks them; the modal's Merge brings the two together.
+  // right after its write: a tab with nothing unsaved takes the new text. A tab with unsaved edits
+  // keeps them, and the watcher's report of the write asks about it in the conflict modal
+  // (`judgeChange`), whose Merge brings the two together. The text replaced is the file store's
+  // copy. A background tab's copy holds its unsaved edits (leaving a tab writes the copy), so they
+  // are written too; the active tab's holds none typed since it was last saved or left. Nothing
+  // here holds that tab's saves back — the report does (`shouldDeferSave`), and `writeFile` does
+  // not return the mtime it carries — so a save that runs before the report is judged, or with no
+  // report at all, writes the tab's text over the replacement, and nothing asks.
   const handleReplace = useCallback(
     async (filePath: string, line: number, column: number) => {
       setReplacing(true);
@@ -291,7 +294,7 @@ export function GlobalSearch() {
       logger.error("[GlobalSearch] Replace All failed:", err);
       setReplaceError(String(err));
     } finally {
-      // The files before one that failed are already written, and their tabs brought in line:
+      // The files before one that failed are already written, and their tabs followed as above:
       // search again either way.
       await doSearch(query);
       setReplacing(false);

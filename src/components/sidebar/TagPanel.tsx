@@ -191,6 +191,8 @@ export function TagPanel() {
           // through `judgeChange` (use-file-watcher.ts): a tab with nothing unsaved follows the
           // disk, and one with unsaved edits keeps them while the conflict modal asks. The panel
           // cannot do this itself — the answer counts the notes it rewrote but does not name them.
+          // Until that report is judged nothing holds such a tab's saves back, so a save that runs
+          // first, or with no report at all, writes the tab's text over the rename, and nothing asks.
         } catch (err) {
           logger.error("[TagPanel] rename_tag failed:", err);
           showNotification(`Failed to rename tag: ${err}`);

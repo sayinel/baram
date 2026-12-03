@@ -281,6 +281,35 @@ describe("a reload reaches only the editor holding that tab's document", () => {
     },
   );
 
+  // What fails this: patching a keep-alive editor whose load has not completed — a search panel
+  // replace, or a rename's rewrite, into a large note still being opened. The load then appends the
+  // rest of the old text behind the new: 961 blocks where the rewritten note has 521.
+  it("a rewrite during a keep-alive fill: the document ends whole, with the rewrite in it", async () => {
+    const lines = paragraphs(520);
+    setText(OTHER, lines.join("\n\n") + "\n");
+    mountApp();
+    await installed("t1");
+    show("t3");
+    await waitFor(() => expect(isTabLoading("t3")).toBe(true), {
+      timeout: 5000,
+    });
+    expect(pool.isComplete("t3")).toBe(false);
+
+    const rewritten = lines.join("\n\n") + "\n\nadded by a rewrite\n";
+    disk.set(OTHER, rewritten);
+    act(() => {
+      syncCleanSurfacesAfterReferrerRewrite(OTHER, rewritten);
+    });
+    await loadFinished("t3");
+    await settle(20);
+
+    const { state } = pool.get("t3")!;
+    expect(state.doc.childCount).toBe(521);
+    expect(duplicatedBlocks(state)).toBe(0);
+    expect(state.doc.textContent).toContain("added by a rewrite");
+    expect(stale()).toEqual([]);
+  });
+
   it("a keep-alive tab takes the reload in its own editor", async () => {
     setText(OTHER, paragraphs(520).join("\n\n") + "\n");
     mountApp();
@@ -600,9 +629,9 @@ describe("leaving a tab takes its name away", () => {
     expect(written).toEqual([]);
   });
 
-  // Its cache is flagged (a rewrite while the tab was left, as a global replace makes) and its text is
-  // gone, behind a markdown tab: the shared editor holds that tab's document.
-  it("a tab with neither text nor cache is not installed, and a keystroke writes nothing", async () => {
+  // The test above, with a markdown tab in between: the shared editor holds that tab's document. The
+  // flag comes from a rewrite while the tab was left (as a search panel replace makes).
+  it("a tab whose cache is flagged and whose text is gone is not installed behind a markdown tab, and a keystroke writes nothing", async () => {
     mountApp();
     await installed("t1");
     show("t3");
