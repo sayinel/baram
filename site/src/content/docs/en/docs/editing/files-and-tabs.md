@@ -46,6 +46,38 @@ Press `Cmd+K` (macOS) or `Ctrl+K` (Windows/Linux) to open the Quick Switcher. Ty
 
 Your documents are automatically saved as you type. A dot indicator on the tab shows unsaved changes — they are saved shortly after you stop typing.
 
+## When a file changes outside Baram
+
+A file open in a tab can change on disk while you work: another program saves it, or Baram writes to
+it from somewhere other than that tab. What happens next depends on whether the tab has unsaved edits.
+
+- **No unsaved edits** — the tab reloads the file, and a short notice says so. When the change came
+  from Baram itself, the tab updates without the notice.
+- **Unsaved edits** — the **File Modified Externally** dialog asks what to do. Until you answer,
+  Baram does not auto-save that file, so auto-save cannot write your edits over the other change.
+  Saving the tab yourself (`Cmd+S` / `Ctrl+S`) is not held back and does write over it.
+
+| Button                      | What it does                                                                                                               |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| **Reload External Changes** | Replaces the tab's text with the file on disk. Your unsaved edits are discarded.                                           |
+| **Keep Local Edits**        | Keeps the tab's text and saves it over the file — at once if the tab is active, otherwise the next time that tab is saved. |
+| **Merge**                   | Opens the merge view, where you combine the two.                                                                           |
+
+No button has focus when the dialog opens, so pressing `Enter` does not answer it. Click a button,
+or press `Tab` to move focus to one. When several files with unsaved edits change, Baram asks about one
+file at a time: the others wait until you have answered the one on screen.
+
+In the merge view, lines that only one side changed are taken as they are. Where both sides changed
+the same lines, choose **Mine** (the tab's text), **External** (the file on disk) or **Both** (yours,
+then the external lines). **Apply Merge** becomes available once every such place has a choice; it
+writes the result to the file and shows it in the tab. If the file changed again while the merge view
+was open, or the write fails, nothing is written and the dialog asks again. **Cancel** closes the merge
+view and brings the dialog back.
+
+A tab torn off into a separate window shows a bar at the top of that window instead, with **Reload**,
+**Keep Local** and **Merge**. There, a window without unsaved edits reloads without a notice, and
+**Keep Local** does not save at once: your text is written at the window's next save.
+
 ## Undo and Redo
 
 | Action | macOS         | Windows/Linux  |

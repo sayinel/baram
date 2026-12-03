@@ -42,7 +42,11 @@ export function t(
       // silently shipped the second one as a literal brace. Word order differs
       // per language, so repeating a param is a normal thing for a translator
       // to do — this must not depend on how often the token appears.
-      value = value.replaceAll(`{${k}}`, v);
+      //
+      // ‼️ A function, not the string itself: a string replacement expands `$&`, `$$`, `` $` ``
+      // and `$'`, and the values include file names and paths (`conflict.mergeView.title` takes
+      // one), which may hold any of them.
+      value = value.replaceAll(`{${k}}`, () => v);
     }
   }
   return value;
