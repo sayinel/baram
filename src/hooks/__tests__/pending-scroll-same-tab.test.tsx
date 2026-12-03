@@ -8,7 +8,6 @@
 //
 // 진짜 Tiptap 에디터와 진짜 `useEditorEffects`로 검증한다. 배선이 아니라 결과를
 // 본다: 커서가 어느 블록에 있는가.
-import { useRef } from "react";
 
 import type { EditorTab } from "../../stores/editor/editor";
 import type { Editor } from "@tiptap/core";
@@ -51,10 +50,8 @@ function caretBlockText(): string {
 
 function mountEffects() {
   return renderHook(() => {
-    const editorStateCache = useRef(new Map<string, EditorState>());
     useEditorEffects({
       editor,
-      editorStateCache,
       inlineAI: { applyContent: vi.fn(), previewInsertAfterSelection: vi.fn() },
       setFindReplaceMode: vi.fn(),
       setFindReplaceOpen: vi.fn(),

@@ -103,7 +103,6 @@ function mountApp() {
     });
     useEditorEffects({
       editor,
-      editorStateCache: source.editorStateCache,
       inlineAI: { applyContent: vi.fn(), previewInsertAfterSelection: vi.fn() },
       setFindReplaceMode: vi.fn(),
       setFindReplaceOpen: vi.fn(),

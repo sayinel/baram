@@ -18,6 +18,7 @@ const ipc = vi.hoisted(() => ({
 }));
 vi.mock("../../../ipc/invoke", () => ipc);
 
+import { useEditorStore } from "../../../stores/editor/editor";
 import { useFileStore } from "../../../stores/file/file";
 import { GlobalSearch } from "../GlobalSearch";
 
@@ -54,6 +55,7 @@ describe("§5.11 GlobalSearch Replace and Replace All", () => {
     vi.clearAllMocks();
     ipc.writeFile.mockResolvedValue(undefined);
     useFileStore.setState({ openFiles: new Map(), rootPath: "/r" });
+    useEditorStore.setState({ tabs: [] });
   });
 
   // What fails this: Replace All building its own pattern in JS (it rewrote text the list did
@@ -108,27 +110,50 @@ describe("§5.11 GlobalSearch Replace and Replace All", () => {
     expect(ipc.writeFile).toHaveBeenCalledWith("/r/a.md", "가 x가y X");
   });
 
-  // A file the file store holds is replaced in that copy, and the copy is updated — the editor
-  // reloads from it (`triggerContentReload`). What fails this: reading the disk instead, or
-  // leaving the store's copy as it was, so the reload shows the text from before the replace.
-  it("an open file's text is the one replaced, and its open copy is updated", async () => {
-    useFileStore.setState({
-      openFiles: new Map([["/r/a.md", "b unsaved"]]),
-      rootPath: "/r",
-    });
-    ipc.searchFiles.mockResolvedValue([
-      { filePath: "/r/a.md", line: 1, column: 1, snippet: "b on disk" },
-    ]);
-    ipc.replaceSearchMatches.mockResolvedValue("X unsaved");
-    await searchAndOpenReplace("b on disk");
+  // A file the file store holds is replaced in that copy. §3.6 Its tab then follows the write as
+  // after a rename's rewrite (`syncCleanSurfacesAfterReferrerRewrite`): with nothing unsaved, the
+  // copy takes the written text; with unsaved edits, the tab is left alone, its copy too — the
+  // watcher's report of the write asks about it. What fails this: reading the disk instead, or
+  // leaving a clean tab's copy as it was (it comes back showing the text from before the
+  // replace), or writing the replaced text into an unsaved tab's copy, which is what the close
+  // guard saves for a background tab and is not what that tab shows.
+  it.each([
+    { copyAfter: "X in the tab", isDirty: false, tab: "nothing unsaved" },
+    { copyAfter: "b in the tab", isDirty: true, tab: "unsaved edits" },
+  ])(
+    "an open file's text is the one replaced; with $tab in its tab, its copy is then $copyAfter",
+    async ({ copyAfter, isDirty }) => {
+      useFileStore.setState({
+        openFiles: new Map([["/r/a.md", "b in the tab"]]),
+        rootPath: "/r",
+      });
+      useEditorStore.setState({
+        tabs: [
+          {
+            contextId: "c",
+            filePath: "/r/a.md",
+            id: "t1",
+            isDirty,
+            isPinned: false,
+            title: "a",
+          },
+        ],
+      });
+      ipc.searchFiles.mockResolvedValue([
+        { filePath: "/r/a.md", line: 1, column: 1, snippet: "b on disk" },
+      ]);
+      ipc.replaceSearchMatches.mockResolvedValue("X in the tab");
+      await searchAndOpenReplace("b on disk");
 
-    fireEvent.click(screen.getByRole("button", { name: "Replace All" }));
+      fireEvent.click(screen.getByRole("button", { name: "Replace All" }));
 
-    await waitFor(() => expect(ipc.writeFile).toHaveBeenCalledTimes(1));
-    expect(ipc.readFile).not.toHaveBeenCalled();
-    expect(ipc.replaceSearchMatches.mock.calls[0][0]).toBe("b unsaved");
-    expect(useFileStore.getState().openFiles.get("/r/a.md")).toBe("X unsaved");
-  });
+      await waitFor(() => expect(ipc.writeFile).toHaveBeenCalledTimes(1));
+      expect(ipc.readFile).not.toHaveBeenCalled();
+      expect(ipc.replaceSearchMatches.mock.calls[0][0]).toBe("b in the tab");
+      expect(ipc.writeFile).toHaveBeenCalledWith("/r/a.md", "X in the tab");
+      expect(useFileStore.getState().openFiles.get("/r/a.md")).toBe(copyAfter);
+    },
+  );
 
   // What fails this: writing whenever the command answers — a file with no match left where
   // the list said would be written back unchanged (and, for an open file, with the store's copy

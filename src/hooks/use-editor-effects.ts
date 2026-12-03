@@ -27,7 +27,6 @@ import { isMarkdownFile } from "../utils/file-type";
 
 interface UseEditorEffectsParams {
   editor: Editor | null;
-  editorStateCache: React.MutableRefObject<Map<string, EditorState>>;
   inlineAI: {
     applyContent: (content: string) => void;
     previewInsertAfterSelection: (content: string) => void;
@@ -38,7 +37,6 @@ interface UseEditorEffectsParams {
 
 export function useEditorEffects({
   editor,
-  editorStateCache,
   inlineAI,
   setFindReplaceMode,
   setFindReplaceOpen,
@@ -156,52 +154,6 @@ export function useEditorEffects({
       : undefined;
     scrollToTarget(editor.view, content ?? null, target);
   }, [pendingScrollRequest, editor]);
-
-  // §5.11 Reload editor content after Global Search Replace / Quick Capture
-  const contentReloadVersion = useUIStore((s) => s.contentReloadVersion);
-  useEffect(() => {
-    if (!contentReloadVersion || !editor?.view) return;
-    const { activeTabId: tabId, tabs: currentTabs } = useEditorStore.getState();
-    const incomingTab = currentTabs.find((t) => t.id === tabId);
-    if (!incomingTab?.filePath) return;
-    const content = useFileStore.getState().openFiles.get(incomingTab.filePath);
-    if (content === undefined) return;
-    // Invalidate stale EditorState caches for replaced files
-    editorStateCache.current.clear();
-    if (!reloadReachesDocument(incomingTab.id, incomingTab.filePath)) return;
-    const cursorEnd = useUIStore.getState().contentReloadCursorEnd;
-    // Re-parse and update editor from file-store
-    const newDoc = markdownToProsemirror(content, editor.schema);
-    const prevPos = editor.state.selection.anchor;
-    const selPos = cursorEnd
-      ? newDoc.content.size
-      : Math.min(prevPos, newDoc.content.size);
-    const newState = EditorState.create({
-      doc: newDoc,
-      selection: TextSelection.near(newDoc.resolve(selPos), -1),
-      plugins: editor.state.plugins,
-    });
-    replaceEditorStateWithVim(editor.view, newState, "fresh-document");
-    // Focus and scroll to new cursor position after dialog closes.
-    // Use DOM scrollIntoView (not ProseMirror tr.scrollIntoView) because
-    // updateState bypasses the normal transaction pipeline.
-    setTimeout(() => {
-      try {
-        editor.view.focus();
-        const { from } = editor.view.state.selection;
-        const domInfo = editor.view.domAtPos(from);
-        const el =
-          domInfo.node instanceof HTMLElement
-            ? domInfo.node
-            : domInfo.node.parentElement;
-        el?.scrollIntoView({ block: "center" });
-      } catch {
-        /* ignore */
-      }
-    }, 50);
-    // Intentionally only re-run on contentReloadVersion bump; editor and other
-    // values are read from store state to avoid re-running on every edit.
-  }, [contentReloadVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // §72 External content refresh (PropertiesPanel → editor sync)
   const contentRefreshKey = useEditorStore((s) => s.contentRefreshKey);

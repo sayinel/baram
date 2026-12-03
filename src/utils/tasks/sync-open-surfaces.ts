@@ -20,8 +20,12 @@ import type { Editor } from "@tiptap/react";
 import { useEditorStore } from "../../stores/editor/editor";
 import { useFileStore } from "../../stores/file/file";
 import { patchEditorContent } from "../editor/patch-editor-content";
-import { editorHoldsWholeDocument } from "../editor/programmatic-update";
+import {
+  editorHoldsWholeDocument,
+  isTabLoading,
+} from "../editor/programmatic-update";
 import { serializeLiveDoc } from "../editor/serialize-live-doc";
+import { isMarkdownFile } from "../file-type";
 import { logger } from "../logger";
 import { isSameLine, lineAt, spliceLine } from "./line-splice";
 
@@ -177,19 +181,21 @@ function spliceMatchingLine(
 
 /**
  * issue 594: a rename rewrote `path` on disk — it is a REFERRER whose links
- * to a renamed file or block now spell the new name. Its open surfaces follow
- * the disk, but only if none of them holds unsaved work. A dirty or
+ * to a renamed file or block now spell the new name. §5.11 The search panel's
+ * replace calls this too, for each file it wrote. The file's open surfaces
+ * follow the disk, but only if none of them holds unsaved work. A dirty or
  * source-edited tab is left entirely alone — document, buffer and `openFiles`
- * snapshot (the close guard writes THAT for a background tab) — and the caller
- * tells the user. §3.6 The watcher's echo of the rewrite asks about such a tab
- * in the conflict modal (`use-file-watcher.ts`, #1031), and until that is
+ * snapshot (the close guard writes THAT for a background tab) — and the two
+ * rename callers say so in a toast. §3.6 The watcher's echo of the rewrite asks
+ * about such a tab in the conflict modal (`use-file-watcher.ts`, #1031), and until that is
  * answered the tab's auto-saves wait (`shouldDeferSave`) — unless one ran before
  * the echo was judged: that save writes the old name back, and the echo, no newer
  * than it, is dropped. Until then its links show the old name. Clean
- * surfaces: the editor that actually holds
- * the tab — the keep-alive editor, or the shared one while the tab is
- * installed in it — is patched in place; a clean source-mode buffer takes the
- * text; a clean background tab is flagged to reload.
+ * surfaces: the editor that holds the tab's whole document — its keep-alive
+ * editor once that load has completed, or the shared one while the tab is
+ * installed in it — is patched in place; a code buffer (a markdown tab in source
+ * mode, or any non-markdown tab) takes the text; any other tab is flagged to
+ * read the text when it is next installed.
  *
  * @returns whether the surfaces were updated (false: unsaved work kept them)
  */
@@ -204,7 +210,7 @@ export function syncCleanSurfacesAfterReferrerRewrite(
   );
   if (unsaved) {
     logger.warn(
-      "[referrer] a tab holds unsaved work; its links show the old name until it is reloaded:",
+      "[rewrite] a tab holds unsaved work; it was left without this rewrite:",
       path,
     );
     return false;
@@ -217,16 +223,34 @@ export function syncCleanSurfacesAfterReferrerRewrite(
     useFileStore.getState().noteDiskText(path, content);
   }
   const access = store.documentSurfaceAccess;
+  // A non-markdown tab showing text is a code surface, and never enters
+  // `sourceModeTabs` (`syncSourceBuffers` in use-file-operations.ts reads it the
+  // same way). Left out, its buffer kept the old text under the new disk text
+  // recorded above, and the watcher's echo then took the buffer for unsaved
+  // edits: a warning, and the next save of the buffer wrote the old text back.
+  // An image or PDF viewer tab does not reach here: the callers write notes, and
+  // the search panel replaces in the `""` an open viewer file holds, so writes
+  // nothing.
+  const codeSurface = !isMarkdownFile(path);
   for (const tab of tabs) {
     // A source-mode tab's authoritative text is its CodeMirror buffer; clean,
     // it simply takes the new text (the surface re-reads its buffer).
-    if (store.sourceModeTabs.includes(tab.id)) {
+    if (codeSurface || store.sourceModeTabs.includes(tab.id)) {
       store.sourceBufferAccess?.setSourceBuffer(tab.id, content);
       continue;
     }
-    const holder =
-      access?.keepaliveEditor(tab.id) ??
-      (editorHoldsWholeDocument(tab.id) ? access?.editor : null);
+    // A keep-alive editor holds the whole document only once its load has
+    // completed (`locateOpenTabSurface` step 2). Patched earlier, the load then
+    // appends the rest of the old text behind the new; flagged, the install
+    // reads the text when it ends (`rereadMissedReload`).
+    const pooled = access?.keepaliveEditor(tab.id) ?? null;
+    const holder = pooled
+      ? access?.isKeepaliveComplete(tab.id) && !isTabLoading(tab.id)
+        ? pooled
+        : null
+      : editorHoldsWholeDocument(tab.id)
+        ? access?.editor
+        : null;
     if (holder && !holder.isDestroyed) {
       patchEditorContent(holder.view, content);
     } else {
