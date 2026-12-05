@@ -10,6 +10,7 @@
 import type {
   AICompleteOptions,
   CodeBlockInfo,
+  CodeBlockRefusalCode,
   EditorRefusalCode,
   InputBoxOptions,
   QuickPickItem,
@@ -17,7 +18,7 @@ import type {
   SandboxFileDecorationUpdate,
 } from "../types";
 
-import { EDITOR_REFUSAL_CODES } from "../types";
+import { CODE_BLOCK_REFUSAL_CODES, EDITOR_REFUSAL_CODES } from "../types";
 
 /**
  * §394 plan 0125 P10 — one declared code block language as a load sees it: `drawnBy` names the
@@ -78,8 +79,10 @@ export type HostToSandbox =
       type: "hostStreamToken";
     }
   | {
-      // §260 3c-2c — the failed answer to a `hostRequest`. §388 spec 0067 §10 — `code` is an
-      // editor refusal's code; the client keeps it only if `isEditorRefusalCode` accepts it.
+      // §260 3c-2c — the failed answer to a `hostRequest`. §388 spec 0067 §10 · §394 spec 0081
+      // D9 — `code` is a refusal's code, from the list of the request's service: an `editor_*`
+      // request's is an editor refusal's (`isEditorRefusalCode`), a `render_*` request's a code
+      // block refusal's (`isCodeBlockRefusalCode`). The client judges it by the request it sent.
       // Absent for every other failure.
       code?: string;
       error: string;
@@ -219,6 +222,14 @@ export type SandboxHostRequest =
       html: string;
       id: string;
       kind: "ui_set_panel";
+    }
+  | {
+      // §394 spec 0081 D2 · D10 — `ctx.codeBlocks.setSource`: the text for the block `block`
+      // names, a token from the running action. The host judges it as the trusted tier does
+      // (`writeCodeBlockSource`); the frame check caps `source` at `editor_insert_text`'s bound.
+      block: string;
+      kind: "render_set_source";
+      source: string;
     }
   | {
       // §395 spec 0074 D6 — `ui.defineFileIcon`. The host judges the name and the UTF-8 size
@@ -364,6 +375,19 @@ export function assertSerializable(value: unknown): void {
       throw new Error("value is not serializable");
     return v;
   });
+}
+
+/**
+ * §394 spec 0081 D9 — whether a value is one of the published code block refusal codes; here
+ * beside `isEditorRefusalCode` for the reasons its doc gives.
+ */
+export function isCodeBlockRefusalCode(
+  value: unknown,
+): value is CodeBlockRefusalCode {
+  return (
+    typeof value === "string" &&
+    (CODE_BLOCK_REFUSAL_CODES as readonly string[]).includes(value)
+  );
 }
 
 /**

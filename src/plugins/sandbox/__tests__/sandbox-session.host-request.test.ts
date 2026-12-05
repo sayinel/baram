@@ -427,4 +427,31 @@ describe("SandboxSession host requests (§260 3c-2c)", () => {
     expect(other).toMatchObject({ error: "spent", ok: false });
     expect(other).not.toHaveProperty("code");
   });
+
+  // §394 spec 0081 D9 · D10 — the code block refusal codes are the `render` service's contract, as
+  // the editor's are the `editor` service's: each service forwards only its own list.
+  it("forwards a code block refusal code for a render request only", async () => {
+    const failureFor = async (kind: string, code: string) => {
+      const { ask, seen } = harness(() =>
+        Promise.reject(Object.assign(new Error("refused"), { code })),
+      );
+      ask("r1", kind);
+      await flush();
+      return seen.find(
+        (m) =>
+          (m as { ok?: boolean; type?: string }).type === "hostResponse" &&
+          (m as { ok?: boolean }).ok === false,
+      );
+    };
+
+    expect(
+      await failureFor("render_set_source", "block-changed"),
+    ).toMatchObject({ code: "block-changed", error: "refused" });
+    const editorCode = await failureFor("render_set_source", "budget");
+    expect(editorCode).toMatchObject({ error: "refused", ok: false });
+    expect(editorCode).not.toHaveProperty("code");
+    const renderCode = await failureFor("editor_get_markdown", "block-changed");
+    expect(renderCode).toMatchObject({ error: "refused", ok: false });
+    expect(renderCode).not.toHaveProperty("code");
+  });
 });

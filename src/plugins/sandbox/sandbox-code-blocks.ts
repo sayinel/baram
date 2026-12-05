@@ -106,6 +106,16 @@ export function createSandboxCodeBlocks(deps: {
         },
       };
     },
+    // spec 0081 D2 · D10 — judged on the host as the trusted tier judges it; a refusal comes back
+    // as a `CodeBlockRefusal` (`refusalFrom` in `sandbox-client.ts`).
+    setSource(block, source) {
+      if (declared === null) {
+        throw new Error(codeBlocksDeniedMessage("setSource"));
+      }
+      return deps
+        .hostRequest({ block, kind: "render_set_source", source })
+        .then(() => undefined);
+    },
   };
 
   // P30 — the error crosses Rust's `serde_json::Value`, which refuses a lone surrogate: cut at a

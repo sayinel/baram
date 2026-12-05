@@ -598,6 +598,31 @@ describe("createHostTransport (§260 host end)", () => {
     },
   );
 
+  /** spec 0081 D10. What fails this: no `render_set_source` validator (the first frame is dropped
+   *  too), a source cap other than insertText's, or a `block` that skips `REF_PATTERN`. */
+  it("§394 bounds setSource's source at insertText's cap and its block at the ref shape", async () => {
+    const transport = await createHostTransport("alpha");
+    const seen: SandboxToHost[] = [];
+    transport.onMessage((m) => seen.push(m));
+
+    sendEditorRequest({
+      block: REF,
+      kind: "render_set_source",
+      source: "x".repeat(64 * 1024),
+    });
+    expect(seen).toHaveLength(1);
+
+    for (const request of [
+      { block: REF, source: "x".repeat(64 * 1024 + 1) },
+      { block: REF, source: 42 },
+      { block: "ABC", source: "x" },
+      { source: "x" },
+    ]) {
+      sendEditorRequest({ kind: "render_set_source", ...request });
+    }
+    expect(seen).toHaveLength(1);
+  });
+
   it("§388 answers a malformed ref with a refusal that carries no code", async () => {
     // Spec 0067 §5 · §10: a frame-check refusal is not an editor refusal, so a plugin
     // branching on `code` does not mistake it for one. The coded half — a handler refusal

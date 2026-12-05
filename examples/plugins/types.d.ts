@@ -64,8 +64,8 @@ export interface CodeBlocksAPI {
      * the one a command runs on, stops while a prompt is open and starts again from 30 s when it
      * closes.
      *
-     * The action carries the clicked block: `block` names it while the action runs — it ends when the
-     * handler's promise settles or that clock runs out — and `source` is its text at the click.
+     * The action carries the clicked block: `block` names it for {@link CodeBlocksAPI.setSource} (see
+     * {@link RenderedAction.block} for when it ends) and `source` is its text at the click.
      */
     onAction(handler: (action: RenderedAction) => Promise<void> | void): Disposable;
     /**
@@ -80,6 +80,19 @@ export interface CodeBlocksAPI {
      * language falls back to plain code blocks.
      */
     register(lang: string, render: CodeBlockRenderer): Disposable;
+    /**
+     * §394 spec 0081 — replace the text of the block `block` names ({@link RenderedAction.block}). Its
+     * language stays, and the write is one undo step. It works once, while that action runs, and only
+     * while the block's note is the active tab or the block is in the quick capture window.
+     *
+     * A refusal rejects with a {@link CodeBlockRefusal}. In the sandboxed tier `source` is capped at
+     * 65,536 UTF-16 code units; a longer `source`, a malformed `block`, more than four code block
+     * requests in flight at once, or a timeout rejects with a plain error that has no `code`.
+     *
+     * `await` it inside the handler: a call that reaches the app after the action has ended is
+     * `block-expired`.
+     */
+    setSource(block: string, source: string): Promise<void>;
 }
 export interface CommandRegisterOptions {
     paletteVisible?: boolean;
@@ -951,7 +964,12 @@ export interface RegistryIndex {
 export interface RenderedAction extends CodeBlockInfo {
     /** The clicked element's `data-action` value. */
     action: string;
-    /** §394 spec 0081 — opaque; names the clicked block while this action runs. */
+    /**
+     * §394 spec 0081 — opaque; names the clicked block for {@link CodeBlocksAPI.setSource}. It ends
+     * when this action does (every handler has settled, or the time limit has passed), when a
+     * `setSource` with it succeeds, or when the plugin unloads. A plugin holds at most 16 live
+     * `block` values: a 17th ends the oldest.
+     */
     block: string;
     /** The clicked block's text at the click. */
     source: string;
@@ -1342,6 +1360,8 @@ export declare const UI_CAPABILITIES: readonly PluginCapability[];
  */
 export declare const EDITOR_READ_CAPABILITIES: readonly PluginCapability[];
 export declare const EDITOR_WRITE_CAPABILITIES: readonly PluginCapability[];
+/** Every `CodeBlockRefusalCode`, for the sandbox frame check and the docs. */
+export declare const CODE_BLOCK_REFUSAL_CODES: readonly CodeBlockRefusalCode[];
 /** Every `EditorRefusalCode`, for the sandbox frame check and the docs. */
 export declare const EDITOR_REFUSAL_CODES: readonly EditorRefusalCode[];
 /**

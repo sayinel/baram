@@ -346,6 +346,51 @@ describe("the action's block token (spec 0081 D2 · D4)", () => {
   });
 });
 
+describe("setSource in the trusted tier (spec 0081 D2 · D8 · D9)", () => {
+  /** spec 0081 §5-3. What fails this: gating setSource on `editor`. The pair: ctx.editor is a
+   *  denied proxy here. */
+  it("writes the clicked block with codeblocks alone — ctx.editor stays denied", async () => {
+    const {
+      blocks: [at],
+      editor,
+    } = blockEditor("```x\nsrc\n```\n");
+    const ctx = createExtensionContext(manifest("a", ["x"]), "/p");
+    ctx.codeBlocks.register("x", html);
+    ctx.codeBlocks.onAction((a) =>
+      ctx.codeBlocks.setSource(a.block, `${a.source}!`),
+    );
+    expect(() => ctx.editor.getMarkdown).toThrow(/capability/);
+    await click("go", at, editor);
+    expect(serializeLiveDoc(editor)).toBe("```x\nsrc!\n```\n");
+  });
+
+  /** spec 0081 §5-11. What fails this: a trusted setSource that throws synchronously (no promise
+   *  to reject), a refusal that is not a `CodeBlockRefusal`, or the sandboxed tier's 64 KiB cap
+   *  applied here. The pair: the first write, inside the action, lands whole. */
+  it("rejects a CodeBlockRefusal once the action is over, and takes a source past the sandboxed cap", async () => {
+    const {
+      blocks: [at],
+      editor,
+    } = blockEditor("```x\nsrc\n```\n");
+    const ctx = createExtensionContext(manifest("a", ["x"]), "/p");
+    ctx.codeBlocks.register("x", html);
+    let kept = "";
+    ctx.codeBlocks.onAction(async (a) => {
+      kept = a.block;
+      await ctx.codeBlocks.setSource(a.block, "y".repeat(64 * 1024 + 1));
+    });
+    await click("go", at, editor);
+    expect(editor.state.doc.nodeAt(at)!.textContent).toHaveLength(
+      64 * 1024 + 1,
+    );
+    await expect(ctx.codeBlocks.setSource(kept, "z")).rejects.toMatchObject({
+      code: "block-expired",
+      message: expect.stringMatching(/^codeBlocks\.setSource: /u),
+      name: "CodeBlockRefusal",
+    });
+  });
+});
+
 describe("register again (D6 · D7)", () => {
   const info = { context: "c", lang: "x", path: "/v/a.md" };
 
@@ -399,6 +444,9 @@ describe("ExtensionContext.codeBlocks (§4)", () => {
   it("is a denied proxy without codeblocks and the API with it", () => {
     const denied = createExtensionContext(manifest("a", [], []), "/p");
     expect(() => denied.codeBlocks.register("x", html)).toThrow(
+      /requires "codeblocks" capability/,
+    );
+    expect(() => denied.codeBlocks.setSource).toThrow(
       /requires "codeblocks" capability/,
     );
     const granted = createExtensionContext(manifest("b", ["x"]), "/p");

@@ -14,11 +14,14 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
 import type { ClaimedLang } from "../../rendered/code-blocks-api";
 import type {
   CodeBlockRenderer,
+  PromptsAPI,
   RenderedAction,
   SandboxContext,
 } from "../../types";
 import type { PluginOp } from "../plugin-op";
 
+import { setTabLoading } from "../../../utils/editor/programmatic-update";
+import { serializeLiveDoc } from "../../../utils/editor/serialize-live-doc";
 import { promptRefusal, resetPromptGate } from "../../prompt-gate";
 import {
   blockEditor,
@@ -75,10 +78,12 @@ const claim = (): ClaimedLang[] =>
 /**
  * Start a sandbox whose plugin runs `activate`, wired the way `plugin-loader.ts` wires one.
  * `langs: null` is a plugin without `codeblocks` — no table in `activate`, nothing wired.
+ * `prompts` stands in for the host-drawn prompts (`host-prompt-bridge.ts`); absent, the real ones.
  */
 async function start(
   activate: (ctx: SandboxContext) => void,
   langs: ClaimedLang[] | null = claim(),
+  prompts?: PromptsAPI,
 ) {
   const staged: string[] = [];
   let slot = "";
@@ -104,6 +109,7 @@ async function start(
       },
       pluginId: MANIFEST.id,
       pluginName: MANIFEST.name,
+      prompts,
       renderSource: (id) => session.renderSource(id),
       stage: async (_pluginId, payload) => {
         staged.push(payload);
@@ -229,7 +235,7 @@ describe("register and invalidate in the sandbox (§4 · §6 · D17)", () => {
   });
 
   /** §4 — without `codeblocks` the sandbox's `codeBlocks` refuses like the trusted denied proxy:
-   *  all three methods, `invalidate` with and without a language, each naming its own method. */
+   *  all four methods, `invalidate` with and without a language, each naming its own method. */
   it("refuses every call without the capability", async () => {
     const failures: string[] = [];
     await start((ctx) => {
@@ -238,6 +244,7 @@ describe("register and invalidate in the sandbox (§4 · §6 · D17)", () => {
         () => ctx.codeBlocks.invalidate("chart"),
         () => ctx.codeBlocks.invalidate(),
         () => ctx.codeBlocks.onAction(() => {}),
+        () => ctx.codeBlocks.setSource("b", "s"),
       ];
       for (const call of calls) {
         try {
@@ -249,10 +256,11 @@ describe("register and invalidate in the sandbox (§4 · §6 · D17)", () => {
       }
     }, null);
     expect(failures).toEqual(
-      ["register", "invalidate", "invalidate", "onAction"].map((method) =>
-        expect.stringContaining(
-          `requires "codeblocks" capability to access codeBlocks.${method}.`,
-        ),
+      ["register", "invalidate", "invalidate", "onAction", "setSource"].map(
+        (method) =>
+          expect.stringContaining(
+            `requires "codeblocks" capability to access codeBlocks.${method}.`,
+          ),
       ),
     );
   });
@@ -608,5 +616,187 @@ describe("the action's block and source (spec 0081 D2 · D10)", () => {
     open();
     await running;
     expect(session.renderSource("action-1")).toBeUndefined();
+  });
+});
+
+describe("setSource (spec 0081 D2 · D8 · D10)", () => {
+  /** A refusal as a handler sees it: the `code` it can branch on and the error's `name`. */
+  const refusalOf = (err: unknown) => ({
+    code: (err as { code?: string }).code,
+    name: (err as Error).name,
+  });
+
+  /** spec 0081 §5-3 · §5-11. What fails this: a host gate on `editor` (the manifest holds
+   *  `codeblocks` alone), or a token that ends before the handler's first `await` resumes. The
+   *  pair: the note holds the handler's text. */
+  it("writes the clicked block with codeblocks alone, after the handler awaited", async () => {
+    expect(MANIFEST.capabilities).toEqual(["codeblocks"]);
+    const {
+      blocks: [at],
+      editor,
+    } = blockEditor("```chart\na\n```\n");
+    await start((ctx) => {
+      ctx.codeBlocks.register("chart", () => ({ html: "" }));
+      ctx.codeBlocks.onAction(async (a) => {
+        await Promise.resolve();
+        await ctx.codeBlocks.setSource(a.block, `${a.source}!`);
+      });
+    });
+    await dispatchRenderedAction(codeBlockRendererFor("chart")!, {
+      action: "go",
+      editor,
+      info: INFO,
+      pos: at,
+    });
+    expect(serializeLiveDoc(editor)).toBe("```chart\na!\n```\n");
+  });
+
+  /** spec 0081 D9 · D10. What fails this: a session that forwards no code for the `render` service
+   *  (both rows lose `code`), or a client that names a refusal by its code alone — `surface-blocked`
+   *  is in the editor's list too, and the second row would be an `EditorRefusal`. */
+  it("crosses a refusal with its code, named CodeBlockRefusal as in the trusted tier", async () => {
+    const {
+      blocks: [at],
+      editor,
+    } = blockEditor("```chart\na\n```\n");
+    let open!: () => void;
+    let gate!: Promise<void>;
+    const arm = () => {
+      gate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+    };
+    let started = 0;
+    const caught: Array<{ code?: string; name: string }> = [];
+    await start((ctx) => {
+      ctx.codeBlocks.register("chart", () => ({ html: "" }));
+      ctx.codeBlocks.onAction(async (a) => {
+        const waiting = gate;
+        started += 1;
+        await waiting;
+        try {
+          await ctx.codeBlocks.setSource(a.block, "new");
+          caught.push({ name: "(wrote)" });
+        } catch (err) {
+          caught.push(refusalOf(err));
+        }
+      });
+    });
+    const click = () =>
+      dispatchRenderedAction(codeBlockRendererFor("chart")!, {
+        action: "go",
+        editor,
+        info: INFO,
+        pos: at,
+      });
+
+    arm();
+    const first = click();
+    await vi.waitFor(() => expect(started).toBe(1));
+    editor.view.dispatch(editor.state.tr.insertText("x", at + 1));
+    open();
+    await first;
+
+    arm();
+    const second = click();
+    await vi.waitFor(() => expect(started).toBe(2));
+    setTabLoading("t1", true);
+    open();
+    await second;
+
+    expect(caught).toEqual([
+      { code: "block-changed", name: "CodeBlockRefusal" },
+      { code: "surface-blocked", name: "CodeBlockRefusal" },
+    ]);
+  });
+
+  /** spec 0081 §5-11. What fails this: a token that outlives the action's call timer — released
+   *  only when the sandbox answers, which this handler does after the timer has run out. The pair:
+   *  the row above writes from a handler that answers in time. */
+  it("refuses block-expired to a sandboxed handler whose action timed out", async () => {
+    const {
+      blocks: [at],
+      editor,
+    } = blockEditor("```chart\na\n```\n");
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let started = false;
+    const caught: Array<{ code?: string; name: string }> = [];
+    await start((ctx) => {
+      ctx.codeBlocks.register("chart", () => ({ html: "" }));
+      ctx.codeBlocks.onAction(async (a) => {
+        started = true;
+        await gate;
+        try {
+          await ctx.codeBlocks.setSource(a.block, "late");
+          caught.push({ name: "(wrote)" });
+        } catch (err) {
+          caught.push(refusalOf(err));
+        }
+      });
+    });
+    vi.useFakeTimers();
+    const running = dispatchRenderedAction(codeBlockRendererFor("chart")!, {
+      action: "go",
+      editor,
+      info: INFO,
+      pos: at,
+    });
+    await vi.waitFor(() => expect(started).toBe(true));
+    await vi.advanceTimersByTimeAsync(CALL_TIMEOUT_MS);
+    await running;
+    open();
+    await vi.waitFor(() =>
+      expect(caught).toEqual([
+        { code: "block-expired", name: "CodeBlockRefusal" },
+      ]),
+    );
+    expect(serializeLiveDoc(editor)).toBe("```chart\na\n```\n");
+  });
+
+  /** spec 0081 §5-11. What fails this: a token bound to the call's first 30 s rather than to the
+   *  action, or an action call whose timer runs while the prompt is open (either way the write
+   *  after the answer is block-expired). The pair: the quick pick really opened (`answer` is set)
+   *  and its answer reached the handler. */
+  it("writes after a quick pick held open past CALL_TIMEOUT_MS", async () => {
+    const {
+      blocks: [at],
+      editor,
+    } = blockEditor("```chart\na\n```\n");
+    let answer: ((id: string | undefined) => void) | undefined;
+    const picked: Array<string | undefined> = [];
+    await start(
+      (ctx) => {
+        ctx.codeBlocks.register("chart", () => ({ html: "" }));
+        ctx.codeBlocks.onAction(async (a) => {
+          const id = await ctx.prompts.showQuickPick([{ id: "b", label: "B" }]);
+          picked.push(id);
+          await ctx.codeBlocks.setSource(a.block, `${a.source}${id}`);
+        });
+      },
+      claim(),
+      {
+        showInputBox: vi.fn(),
+        showQuickPick: () =>
+          new Promise<string | undefined>((resolve) => {
+            answer = resolve;
+          }),
+      },
+    );
+    vi.useFakeTimers();
+    const running = dispatchRenderedAction(codeBlockRendererFor("chart")!, {
+      action: "go",
+      editor,
+      info: INFO,
+      pos: at,
+    });
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    await vi.advanceTimersByTimeAsync(CALL_TIMEOUT_MS + 1_000);
+    answer!("b");
+    await running;
+    expect(picked).toEqual(["b"]);
+    expect(serializeLiveDoc(editor)).toBe("```chart\nab\n```\n");
   });
 });

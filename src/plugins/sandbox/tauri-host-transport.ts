@@ -208,6 +208,13 @@ const HOST_REQUEST_VALIDATORS: {
   // §394 spec 0073 D13 · plan 0125 P11 — shapes in `render-frames.ts`.
   render_get_source: isRenderGetSource,
   render_invalidate: isRenderInvalidate,
+  // §394 spec 0081 D10 — `source` at insertText's bound (one block's text is no document), and
+  // `block` in the shape `issueAnchor` mints, as `replace` is.
+  render_set_source: (r) =>
+    typeof r.block === "string" &&
+    REF_PATTERN.test(r.block) &&
+    typeof r.source === "string" &&
+    r.source.length <= MAX_INSERT_TEXT_CHARS,
   // §260 Phase 4c — carries nothing: WHICH fields exist is the host's answer, from the
   // manifest, so there is no key or field list here for a plugin to widen.
   settings_read: () => true,

@@ -31,7 +31,11 @@ import {
   releaseCodeBlockClaims,
   setCodeBlockActions,
 } from "./code-block-registry";
-import { issueBlockToken, releaseBlockToken } from "./code-block-write";
+import {
+  issueBlockToken,
+  releaseBlockToken,
+  writeCodeBlockSource,
+} from "./code-block-write";
 import { forgetPluginRenders, invalidateRenders } from "./render-queue";
 
 /** One declared language as a load sees it — `CodeBlockLangClaim`, the `activate` frame's row. */
@@ -119,6 +123,11 @@ export function createCodeBlocksAPI(
       const registration = bindCodeBlockRenderer(pluginId, lang, render);
       disposables.push(registration);
       return registration;
+    },
+    // spec 0081 D2 · D8 — `async`, so a refusal rejects as it does in the sandboxed tier, and no
+    // cap on `source`, as `ctx.editor`'s writes have none in this tier.
+    async setSource(block, source) {
+      writeCodeBlockSource(pluginId, block, source);
     },
   };
 }
