@@ -27,6 +27,15 @@ describe("noteTargetOf", () => {
   /** What fails this: stopping at the first attribute that is present but fails its check (D4). */
   it("falls through an attribute that fails its check to the next one", () => {
     expect(
+      noteTargetOf(
+        attrs({
+          "data-block": "bad id!",
+          "data-heading": "Intro",
+          "data-line": "7",
+        }),
+      ),
+    ).toEqual({ kind: "heading", value: "Intro" });
+    expect(
       noteTargetOf(attrs({ "data-block": "bad id!", "data-line": "7" })),
     ).toEqual({ kind: "line", value: 7 });
     expect(

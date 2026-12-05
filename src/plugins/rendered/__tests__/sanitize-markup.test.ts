@@ -155,7 +155,8 @@ describe("sanitizePluginMarkup — attributes (D8 ②)", () => {
     expect(el?.hasAttribute(attr)).toBe(false);
   });
 
-  /** The pair: the two attributes the host gives meaning to (D11), and any other data-*, stay. */
+  /** The pair: the five attributes the host gives meaning to (`data-note`, `data-action` and the three destination
+   *  attributes, spec 0080), and any other data-*, stay. */
   it("keeps data-note, data-action and other data-*", () => {
     const a = clean(
       '<a data-note="notes/a.md" data-row="3" data-block="b1" data-heading="Intro" data-line="3">a</a><button data-action="refresh">r</button>',

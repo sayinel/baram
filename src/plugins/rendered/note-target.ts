@@ -1,6 +1,6 @@
 // §394 spec 0080 D2–D4 — read the destination a plugin-rendered `data-note` element carries.
 // Precedence `data-block` > `data-heading` > `data-line`, exactly one result. An attribute that is
-// present but fails its check is logged and treated as absent, so the next one is tried (D4).
+// present but fails its check is logged (in dev builds) and treated as absent, so the next one is tried (D4).
 
 import type { ScrollTarget } from "../../utils/editor/pending-scroll";
 
