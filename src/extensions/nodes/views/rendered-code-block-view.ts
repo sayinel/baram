@@ -192,6 +192,7 @@ export class RenderedCodeBlockView implements NodeView {
             this.info()?.context ?? null,
             path,
             badge.textContent ?? "",
+            null,
           );
         },
       }),

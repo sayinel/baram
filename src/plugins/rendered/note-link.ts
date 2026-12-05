@@ -5,11 +5,16 @@
 // with the plugin's name (§6).
 
 import type { Locale } from "../../i18n";
+import type { ScrollTarget } from "../../utils/editor/pending-scroll";
 
 import { t } from "../../i18n";
 import { pluginNoteLink } from "../../ipc/plugin-invoke";
 import { useSettingsStore } from "../../stores/settings/store";
 import { useUIStore } from "../../stores/ui/ui";
+import {
+  dropPendingScroll,
+  requestScroll,
+} from "../../utils/editor/pending-scroll";
 import { logger } from "../../utils/logger";
 import { openFileByPath } from "../../utils/open-file";
 
@@ -21,29 +26,35 @@ import { openFileByPath } from "../../utils/open-file";
  * id (a `null` fails Tauri's argument deserialization), and for a block the one id at hand, the
  * ACTIVE context's, need not be the block's. `source` is the area's `Plugin · {name}`. A refusal from
  * the IPC (`plugin_note_link`) is logged under `[PluginBlock]`, for a panel too — the log prefix is
- * this module's, not the area's.
+ * this module's, not the area's. `target` is where in the note to land (spec 0080 D5): the app's
+ * scroll request is filed at the path Rust resolved BEFORE opening — a tab already showing the note
+ * is delivered to by that request alone — and taken back when opening throws. `openFileByPath`
+ * drops it itself on its two `"refused"` exits.
  */
 export async function openPluginNoteLink(
   context: null | string,
   path: string,
   source: string,
+  target: null | ScrollTarget,
 ): Promise<boolean> {
   if (context === null) {
     refuse(source);
     return false;
   }
-  let target: string;
+  let notePath: string;
   try {
-    target = await pluginNoteLink(context, path);
+    notePath = await pluginNoteLink(context, path);
   } catch (err) {
     logger.warn(`[PluginBlock] data-note "${path}" refused:`, err);
     refuse(source);
     return false;
   }
+  if (target !== null) requestScroll(notePath, target);
   try {
-    return (await openFileByPath(target)) === "opened";
+    return (await openFileByPath(notePath)) === "opened";
   } catch (err) {
-    logger.error(`[PluginBlock] opening "${target}" failed:`, err);
+    dropPendingScroll(notePath);
+    logger.error(`[PluginBlock] opening "${notePath}" failed:`, err);
     return false;
   }
 }

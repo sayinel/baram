@@ -83,6 +83,7 @@ export function panelClickHandlers(
         useContextStore.getState().activeContextId,
         path,
         source(),
+        null,
       );
     },
   };
