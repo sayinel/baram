@@ -13,6 +13,7 @@ vi.mock("../../../utils/open-file", () => ({
 }));
 
 import { useContextStore } from "../../../stores/context/context";
+import { useLinkStore } from "../../../stores/editor/link";
 import { useUIStore } from "../../../stores/ui/ui";
 import { promptRefusal, resetPromptGate } from "../../prompt-gate";
 import {
@@ -35,6 +36,7 @@ beforeEach(() => {
     .mockImplementation(async (_context: string, path: string) => `/v/${path}`);
   openFileByPath.mockReset().mockResolvedValue("opened");
   useUIStore.setState({ toast: null });
+  useLinkStore.getState().clearPendingScroll();
 });
 afterEach(() => {
   resetPromptGate();
@@ -47,22 +49,33 @@ describe("a data-note in a panel (P7)", () => {
    *  the context active then. */
   it("is read against the context active at the click", async () => {
     useContextStore.setState({ activeContextId: "ctx-a" });
-    handlers().note("notes/a.md");
+    handlers().note("notes/a.md", null);
     await vi.waitFor(() =>
       expect(openFileByPath).toHaveBeenCalledWith("/v/notes/a.md"),
     );
     expect(pluginNoteLink).toHaveBeenCalledWith("ctx-a", "notes/a.md");
     useContextStore.setState({ activeContextId: "ctx-b" });
-    handlers().note("notes/a.md");
+    handlers().note("notes/a.md", null);
     await vi.waitFor(() =>
       expect(pluginNoteLink).toHaveBeenLastCalledWith("ctx-b", "notes/a.md"),
     );
   });
 
+  /** D8 — the panel's handler forwards the destination to the opener. What fails this: a handler
+   *  that still passes `null`, so the file opens with nothing asked to scroll. */
+  it("asks the panel link's destination to scroll", async () => {
+    useContextStore.setState({ activeContextId: "ctx-a" });
+    handlers().note("notes/a.md", { kind: "heading", value: "Intro" });
+    await vi.waitFor(() => expect(openFileByPath).toHaveBeenCalled());
+    const link = useLinkStore.getState();
+    expect(link.pendingScrollPath).toBe("/v/notes/a.md");
+    expect(link.pendingScrollHeading).toBe("Intro");
+  });
+
   /** §6 — no active context: nothing to read the path against. Refused with the panel's badge on the
    *  fixed toast, and Rust is not asked. The pair is the row above. */
   it("is refused with no active context", async () => {
-    handlers().note("notes/a.md");
+    handlers().note("notes/a.md", null);
     await vi.waitFor(() =>
       expect(useUIStore.getState().toast?.source).toBe("Plugin · SB"),
     );

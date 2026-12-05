@@ -187,11 +187,12 @@ export class RenderedCodeBlockView implements NodeView {
             logger.error("[PluginBlock] opening a link failed:", err);
           });
         },
-        note: (path) => {
+        note: (path, target) => {
           void openPluginNoteLink(
             this.info()?.context ?? null,
             path,
             badge.textContent ?? "",
+            target,
           );
         },
       }),

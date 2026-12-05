@@ -138,11 +138,47 @@ describe("handleRenderedClicks", () => {
     const { handlers, shadow } = block(THREE_PATHS);
     handleRenderedClicks(shadow, handlers, always);
     pressAll(shadow, "click");
-    expect(handlers.note.mock.calls).toEqual([["notes/a.md"]]);
+    expect(handlers.note.mock.calls).toEqual([["notes/a.md", null]]);
     expect(handlers.action.mock.calls).toEqual([["refresh"]]);
     expect(handlers.link.mock.calls).toEqual([
       ["https://e.com/x"],
       ["https://e.com/y"],
+    ]);
+  });
+
+  /** What fails this: a `route` that hands the handler only the path, or one that reads the
+   *  destination attributes in a different priority than `noteTargetOf`. */
+  it("carries the destination its data-note element names", () => {
+    const { handlers, shadow } = block(
+      '<a data-note="a.md" data-line="12">x</a>',
+    );
+    handleRenderedClicks(shadow, handlers, always);
+    click(shadow.querySelector("a")!);
+    expect(handlers.note.mock.calls).toEqual([
+      ["a.md", { kind: "line", value: 12 }],
+    ]);
+  });
+
+  /** The pair of the row above (D2). What fails this: reading the attributes off the pressed
+   *  element (the `<span>` inside the link) instead of the `data-note` element itself. */
+  it("reads the destination from the data-note element only", () => {
+    const { handlers, shadow } = block(
+      '<a data-note="a.md"><span data-line="3">x</span></a>',
+    );
+    handleRenderedClicks(shadow, handlers, always);
+    click(shadow.querySelector("span")!);
+    expect(handlers.note.mock.calls).toEqual([["a.md", null]]);
+  });
+
+  /** D7. What fails this: a middle click that routes the note without reading its destination. */
+  it("carries it on a middle click too", () => {
+    const { handlers, shadow } = block(
+      '<a data-note="a.md" data-line="12">x</a>',
+    );
+    handleRenderedClicks(shadow, handlers, always);
+    click(shadow.querySelector("a")!, "auxclick");
+    expect(handlers.note.mock.calls).toEqual([
+      ["a.md", { kind: "line", value: 12 }],
     ]);
   });
 
@@ -152,7 +188,7 @@ describe("handleRenderedClicks", () => {
     const { handlers, shadow } = block(THREE_PATHS);
     handleRenderedClicks(shadow, handlers, always);
     expect(pressAll(shadow, "auxclick")).toBe(true);
-    expect(handlers.note.mock.calls).toEqual([["notes/a.md"]]);
+    expect(handlers.note.mock.calls).toEqual([["notes/a.md", null]]);
     expect(handlers.link.mock.calls).toEqual([
       ["https://e.com/x"],
       ["https://e.com/y"],
@@ -205,10 +241,13 @@ describe("handleRenderedClicks", () => {
           click(shadow.querySelector(selector)!, type).defaultPrevented,
       );
     expect(pressed("click")).toBe(true);
-    expect(handlers.note.mock.calls).toEqual([["n.md"]]);
+    expect(handlers.note.mock.calls).toEqual([["n.md", null]]);
     expect(handlers.action.mock.calls).toEqual([["go"]]);
     expect(pressed("auxclick")).toBe(true);
-    expect(handlers.note.mock.calls).toEqual([["n.md"], ["n.md"]]);
+    expect(handlers.note.mock.calls).toEqual([
+      ["n.md", null],
+      ["n.md", null],
+    ]);
     expect(handlers.action.mock.calls).toEqual([["go"]]);
     expect(handlers.link).not.toHaveBeenCalled();
   });

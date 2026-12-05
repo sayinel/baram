@@ -9,6 +9,9 @@ import type {
  *
  * A ```backlinks block draws the backlinks of the note it sits in: one row per linking line, the
  * linking note's name as a `data-note` link (Baram opens it on click) and that line's text. The
+ * link also names where it lands in that note — `data-line`, the linking line — so a click scrolls
+ * there, not to the note's top. `IndexBacklink.blockId` names a block in the OTHER note (the one
+ * linked to), so it is not a destination for a row that opens the linking note. The
  * block's own text is not read — a renderer's settings live in its source, because Baram does not
  * keep the rest of the fence's info string. It reads `ctx.index` (§393) and draws again on
  * `vault:changed`. Its CSS uses only the app's tokens, so it follows the theme.
@@ -50,13 +53,19 @@ function backlinksRenderer(
     if (info.context === null || info.path === null) {
       return { css: CSS, html: "<p>No backlinks</p>" };
     }
-    const rows = await ctx.index.backlinks(info.path, { context: info.context });
+    const rows = await ctx.index.backlinks(info.path, {
+      context: info.context,
+    });
     if (rows.length === 0) return { css: CSS, html: "<p>No backlinks</p>" };
-    const items = rows.map(
-      (row) =>
-        `<li><a data-note="${escape(row.path)}">${escape(noteName(row.path))}</a> <span class="line">${escape(row.snippet)}</span></li>`,
-    );
-    return { css: CSS, html: `<div class="rows"><ul>${items.join("")}</ul></div>` };
+    const items = rows.map((row) => {
+      // The row lands on the linking line; `row.blockId` is a block of the other note, so no `data-block`.
+      const dest = `data-line="${escape(String(row.line))}"`;
+      return `<li><a data-note="${escape(row.path)}" ${dest}>${escape(noteName(row.path))}</a> <span class="line">${escape(row.snippet)}</span></li>`;
+    });
+    return {
+      css: CSS,
+      html: `<div class="rows"><ul>${items.join("")}</ul></div>`,
+    };
   };
 }
 

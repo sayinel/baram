@@ -78,11 +78,12 @@ export function panelClickHandlers(
         logger.error("[PluginPanel] opening a link failed:", err);
       });
     },
-    note: (path) => {
+    note: (path, target) => {
       void openPluginNoteLink(
         useContextStore.getState().activeContextId,
         path,
         source(),
+        target,
       );
     },
   };
