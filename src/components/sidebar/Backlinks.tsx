@@ -204,50 +204,47 @@ export function Backlinks() {
   );
 
   // Handle clicking a backlink entry → open that file and scroll to line
-  const handleClick = useCallback(
-    (sourcePath: string, line: number, blockId?: string) => {
-      // §313 파일 주소를 붙여 건다 — 백링크가 **지금 보고 있는 노트**를 가리키는 경우
-      // (같은 파일 안의 상호 참조) 탭 전환이 일어나지 않아 예전에는 아무 일도 하지
-      // 않았고, 소비되지 않은 값이 다음 탭 전환으로 흘러갔다.
-      requestScroll(
-        sourcePath,
-        blockId
-          ? { kind: "blockId", value: blockId }
-          : { kind: "line", value: line },
-      );
+  const handleClick = useCallback((sourcePath: string, line: number) => {
+    // §313 파일 주소를 붙여 건다 — 백링크가 **지금 보고 있는 노트**를 가리키는 경우
+    // (같은 파일 안의 상호 참조) 탭 전환이 일어나지 않아 예전에는 아무 일도 하지
+    // 않았고, 소비되지 않은 값이 다음 탭 전환으로 흘러갔다.
+    // §30 목적지는 행이 보이는 `L{n}` — 링크가 있는 줄이다. `blockId` 는 참조가 **가리키는**
+    // 블록이지 링크가 있는 자리가 아니다: 참조가 다른 노트를 가리키면 그 블록은 링크를 건
+    // 노트에 없어 거기서 찾으면 못 찾거나 같은 ID 의 다른 블록으로 가고, 자기 노트를
+    // 가리키면(`((#^id))` 등) 그 블록은 있지만 링크가 있는 줄이 아니다. `blockId` 는 배지로만
+    // 보인다.
+    requestScroll(sourcePath, { kind: "line", value: line });
 
-      const {
-        tabs: currentTabs,
-        openTab,
-        setActiveTab,
-      } = useEditorStore.getState();
-      const existing = currentTabs.find((t) => t.filePath === sourcePath);
-      if (existing) {
-        setActiveTab(existing.id);
-        return;
+    const {
+      tabs: currentTabs,
+      openTab,
+      setActiveTab,
+    } = useEditorStore.getState();
+    const existing = currentTabs.find((t) => t.filePath === sourcePath);
+    if (existing) {
+      setActiveTab(existing.id);
+      return;
+    }
+
+    // Open the file
+    (async () => {
+      try {
+        const content = await readFile(sourcePath);
+        const fileName = extractFileNameFromPath(sourcePath);
+        useFileStore.getState().setFileContent(sourcePath, content);
+        openTab({
+          contextId: "",
+          id: crypto.randomUUID(),
+          filePath: sourcePath,
+          title: fileName,
+          isDirty: false,
+          isPinned: false,
+        });
+      } catch (err) {
+        logger.error("[Backlinks] Failed to open file:", err);
       }
-
-      // Open the file
-      (async () => {
-        try {
-          const content = await readFile(sourcePath);
-          const fileName = extractFileNameFromPath(sourcePath);
-          useFileStore.getState().setFileContent(sourcePath, content);
-          openTab({
-            contextId: "",
-            id: crypto.randomUUID(),
-            filePath: sourcePath,
-            title: fileName,
-            isDirty: false,
-            isPinned: false,
-          });
-        } catch (err) {
-          logger.error("[Backlinks] Failed to open file:", err);
-        }
-      })();
-    },
-    [],
-  );
+    })();
+  }, []);
 
   // §34 Convert unlinked mention to wikilink
   const handleLinkify = useCallback(
@@ -358,9 +355,7 @@ export function Backlinks() {
                   <div
                     className="backlinks-context"
                     key={i}
-                    onClick={() =>
-                      handleClick(group.sourcePath, entry.line, entry.blockId)
-                    }
+                    onClick={() => handleClick(group.sourcePath, entry.line)}
                   >
                     <span className="backlinks-line">L{entry.line}</span>
                     <span
