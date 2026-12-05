@@ -21,12 +21,18 @@ function backlinksRenderer(ctx) {
     if (info.context === null || info.path === null) {
       return { css: CSS, html: "<p>No backlinks</p>" };
     }
-    const rows = await ctx.index.backlinks(info.path, { context: info.context });
+    const rows = await ctx.index.backlinks(info.path, {
+      context: info.context
+    });
     if (rows.length === 0) return { css: CSS, html: "<p>No backlinks</p>" };
-    const items = rows.map(
-      (row) => `<li><a data-note="${escape(row.path)}">${escape(noteName(row.path))}</a> <span class="line">${escape(row.snippet)}</span></li>`
-    );
-    return { css: CSS, html: `<div class="rows"><ul>${items.join("")}</ul></div>` };
+    const items = rows.map((row) => {
+      const dest = row.blockId !== null ? `data-block="${escape(row.blockId)}"` : `data-line="${escape(String(row.line))}"`;
+      return `<li><a data-note="${escape(row.path)}" ${dest}>${escape(noteName(row.path))}</a> <span class="line">${escape(row.snippet)}</span></li>`;
+    });
+    return {
+      css: CSS,
+      html: `<div class="rows"><ul>${items.join("")}</ul></div>`
+    };
   };
 }
 function activate(ctx) {

@@ -89,8 +89,8 @@ describe("baram-backlinks-block — the reference code block renderer (§394)", 
       if (op.kind === "index_backlinks") {
         return JSON.stringify(
           Array.from({ length: linking }, (_, i) => ({
-            blockId: null,
-            line: 1,
+            blockId: i === 0 ? "b1" : null,
+            line: i === 0 ? 1 : 4,
             path: `notes/src-${i}.md`,
             snippet: `see <b>${i}</b>`,
             type: "wikilink",
@@ -136,6 +136,14 @@ describe("baram-backlinks-block — the reference code block renderer (§394)", 
     };
     const first = await html();
     expect(first).toContain('data-note="notes/src-0.md"');
+    // The destination rides on the same element: a row with a block id names the block, a row
+    // without one names its line — and only the one of the two.
+    expect(first).toContain('data-block="b1"');
+    expect(first).not.toMatch(
+      /data-block="b1"[^>]*data-line|data-line[^>]*data-block/,
+    );
+    expect(first).toContain('data-note="notes/src-1.md" data-line="4"');
+    expect(first.match(/data-block=/g)).toHaveLength(1);
     // The line's text stays text. A tag, because the HTML parser reads `<` before a digit as text:
     // `see <0>` came out `&lt;0&gt;` with the escape removed too.
     expect(first).toContain("see &lt;b&gt;0&lt;/b&gt;");
