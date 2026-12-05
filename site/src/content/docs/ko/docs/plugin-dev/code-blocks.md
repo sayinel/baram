@@ -1,6 +1,6 @@
 ---
 title: "코드 블록 렌더러"
-sourceHash: "1c37ad8a7835"
+sourceHash: "21dbdffd3f6f"
 ---
 
 ## `context.codeBlocks` (`codeblocks` 필요)
@@ -115,11 +115,11 @@ UTF-8로 최대 64 KiB입니다. 앱의 CSS 변수는 블록 안까지 닿으므
 - `data-note="notes/a.md"` — 그 노트를 엽니다. 블록의 컨텍스트 루트 기준 상대 경로이고, 그 루트 아래에 있는
   `.md`·`.markdown` 파일이어야 합니다. 그 밖의 값, 컨텍스트가 없는 블록, 단일 파일로 연 노트의 블록은
   아무것도 열지 않고 Baram이 그렇게 알립니다. 같은 요소에 목적지를 하나 더 달 수 있고, 그 요소에서만 읽습니다.
-  `data-block="<block id>"`(문단이나 제목 뒤에 적은 `^id`), `data-heading="<heading text>"`(1–64자),
+  `data-block="<block id>"`(문단이나 제목 뒤에 적은 `^id`에서 `^`를 뺀 id), `data-heading="<heading text>"`(1–64자),
   `data-line="<line>"`(1부터의 정수 — 앞의 0, 부호, 소수점은 안 됩니다. front matter를 포함해 파일 맨 위부터
-  세며, 에디터가 보이는 그 줄입니다)입니다. 둘 이상이면 `data-block`이 `data-heading`보다, 그것이
+  세며, 에디터가 보여 주는 그 줄입니다)입니다. 둘 이상이면 `data-block`이 `data-heading`보다, 그것이
   `data-line`보다 먼저이고 하나만 씁니다. 검사에 걸리는 값은 무시하고 다음 것을 보며, 남는 것이 없으면 노트만
-  엽니다. 제목은 대소문자를 가리지 않고 맞추어 첫 일치를 쓰고, 블록 ID는 문단이나 제목의 ID와 맞춥니다. 가운데
+  엽니다. `IndexBacklink.blockId`는 링크가 가리키는 쪽 노트의 블록이므로 백링크 행은 `data-line`을 쓰고, `data-block`은 `data-note`가 여는 노트의 블록이어야 합니다. 제목은 대소문자를 가리지 않고 맞추어 첫 일치를 쓰고, 블록 ID는 문단이나 제목의 ID와 맞춥니다. 가운데
   클릭도 목적지와 함께 노트를 엽니다. 옛 앱은 이 속성을 무시하고 노트만 열므로 버전 하한을 올릴 필요가 없습니다.
 - `data-action="name"`(1–64자) — 그 이름과 블록의 `info`로 `onAction` 핸들러를 부릅니다. 모든 핸들러가 끝날
   때까지 [`ctx.prompts`](/ko/docs/plugin-dev/context-prompts/)를 열 수 있습니다 — 블록을 누르는 것은 플러그인의

@@ -79,7 +79,8 @@ describe("baram-backlinks-block — the reference code block renderer (§394)", 
 
   /** What fails this: rows that are not `data-note` links, a line's text drawn as markup, an empty
    *  list that is not the fixed line, a list outside its sideways-scrolling box, or no `invalidate`
-   *  on `vault:changed` (the second render would hit the cache). */
+   *  on `vault:changed` (the second render would hit the cache), a row without `data-line`, or any
+   *  `data-block` (the block `blockId` names is in the other note, not the linking one). */
   it("draws the note's backlinks as note links, says so when there are none, and draws again on vault:changed", async () => {
     let linking = 2;
     const ops: PluginOp[] = [];
@@ -136,14 +137,13 @@ describe("baram-backlinks-block — the reference code block renderer (§394)", 
     };
     const first = await html();
     expect(first).toContain('data-note="notes/src-0.md"');
-    // The destination rides on the same element: a row with a block id names the block, a row
-    // without one names its line — and only the one of the two.
-    expect(first).toContain('data-block="b1"');
-    expect(first).not.toMatch(
-      /data-block="b1"[^>]*data-line|data-line[^>]*data-block/,
-    );
-    expect(first).toContain('data-note="notes/src-1.md" data-line="4"');
-    expect(first.match(/data-block=/g)).toHaveLength(1);
+    // Every row lands on its linking line. `blockId` names a block in the OTHER note (the one
+    // linked to), so it is never a destination for a row that opens the linking note.
+    const rowOf = (note: string) =>
+      new RegExp(`<a [^>]*data-note="${note}"[^>]*>`).exec(first)?.[0] ?? "";
+    expect(rowOf("notes/src-0.md")).toContain('data-line="1"');
+    expect(rowOf("notes/src-1.md")).toContain('data-line="4"');
+    expect(first).not.toContain("data-block");
     // The line's text stays text. A tag, because the HTML parser reads `<` before a digit as text:
     // `see <0>` came out `&lt;0&gt;` with the escape removed too.
     expect(first).toContain("see &lt;b&gt;0&lt;/b&gt;");

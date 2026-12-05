@@ -126,12 +126,13 @@ Baram receives every click in your output and decides what it does. A primary cl
 - `data-note="notes/a.md"` — opens that note: a path relative to the block's context root, naming
   an existing `.md` or `.markdown` file under that root. Anything else, a block in no context, or
   a note opened as a single file opens nothing, and Baram says so. The same element may also carry
-  one destination, read from that element alone: `data-block="<block id>"` (the `^id` written after
-  a paragraph or heading), `data-heading="<heading text>"` (1–64 characters) or `data-line="<line>"`
+  one destination, read from that element alone: `data-block="<block id>"` (the id written after
+  the `^` on a paragraph or heading, without the `^`), `data-heading="<heading text>"` (1–64 characters) or `data-line="<line>"`
   (a whole number from 1, no leading zero, sign or decimal point, counted from the top of the file
   including front matter, the line the editor shows). If there is more than one, `data-block` wins
   over `data-heading`, and that over `data-line`; only one is used. A value that fails its check is
-  ignored and the next is tried; if none is left, the note just opens. A heading matches without
+  ignored and the next is tried; if none is left, the note just opens. `IndexBacklink.blockId` names a block in the note being linked to, so a backlink row should use
+  `data-line`; a `data-block` must name a block in the note `data-note` opens. A heading matches without
   regard to case and the first match wins; a block ID matches a paragraph's or a heading's ID. A
   middle click opens the note at the destination too. Older apps ignore these attributes and open
   the note alone, so they do not raise the version floor.

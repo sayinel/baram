@@ -26,7 +26,7 @@ function backlinksRenderer(ctx) {
     });
     if (rows.length === 0) return { css: CSS, html: "<p>No backlinks</p>" };
     const items = rows.map((row) => {
-      const dest = row.blockId !== null ? `data-block="${escape(row.blockId)}"` : `data-line="${escape(String(row.line))}"`;
+      const dest = `data-line="${escape(String(row.line))}"`;
       return `<li><a data-note="${escape(row.path)}" ${dest}>${escape(noteName(row.path))}</a> <span class="line">${escape(row.snippet)}</span></li>`;
     });
     return {
