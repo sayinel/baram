@@ -1,6 +1,6 @@
 ---
 title: "코드 블록 원문 고치기"
-sourceHash: "0e77605dc2db"
+sourceHash: "a2d1dda9efe9"
 ---
 
 코드 블록을 그리는 플러그인([코드 블록 렌더러](/ko/docs/plugin-dev/code-blocks/) 참조)은 사용자가 그림 안의
@@ -80,14 +80,14 @@ fence를 가장 긴 연속보다 백틱 하나 길게 쓰므로, 노트를 다�
 
 ## 거부
 
-거부된 `setSource`는 `CodeBlockRefusal`로 옵니다 — `code`(`CodeBlockRefusalCode`)가 이유를 말하고, 메시지는
-`codeBlocks.setSource: ` 뒤에 아래 이유를 붙인 `Error`입니다. 메시지가 아니라 `code`로 가르십시오.
+거부된 `setSource`는 `CodeBlockRefusal`로 옵니다 — `code`(`CodeBlockRefusalCode`)가 이유를 말하는 `Error`이고,
+메시지는 `codeBlocks.setSource: ` 뒤에 아래 이유가 붙습니다. 메시지가 아니라 `code`로 가르십시오.
 
 | `code` | 메시지의 이유 |
 |---|---|
 | `block-changed` | `the block changed after the click` — 예를 들어 사용자가 블록에 입력했거나, 언어를 바꿨거나, 블록을 지웠습니다 |
-| `block-expired` | `the block's token has ended — its action is over, it was used, the plugin unloaded, the plugin's 17th live token ended it, or it is another plugin's` |
-| `other-document` | `the block's note is not the active tab` — 또는 소스 모드로 갔다 돌아올 때처럼 에디터가 노트를 다시 불러왔습니다 |
+| `block-expired` | `the block's token is unknown or has ended — its action is over, it was used, the plugin unloaded, the plugin's 17th live token ended it, or it is another plugin's` |
+| `other-document` | `the block's note is not the active tab, or the note was loaded again after the click` — 예를 들어 소스 모드로 갔다 돌아오면 에디터가 노트를 다시 불러옵니다 |
 | `not-editable` | `the block's editor cannot be edited` — 예를 들어 빠른 캡처가 닫혔습니다 |
 | `surface-blocked` | `ctx.editor`가 자기 `surface-blocked`에 주는 이유 — 열린 파일이 없거나, 활성 탭이 마크다운이 아니거나, 소스 모드이거나, 아직 불러오는 중이거나 전환 중입니다 |
 
@@ -108,8 +108,9 @@ Baram 저장소의 예제 플러그인 `examples/plugins/tally-block`은 `name: 
 토큰은 블록을 그린 에디터와, 클릭할 때 그 에디터가 담고 있던 탭을 기억합니다. `setSource`는 다음 자리에서
 씁니다.
 
-- **활성 탭의 노트.** 노트의 탭을 떠나면 쓰기는 `other-document`로 거부됩니다. 큰 노트는 다른 탭이 활성인
-  동안에도 에디터를 지닐 수 있고, 그러면 그 탭이 다시 활성일 때 바뀌지 않은 블록에 쓰는 것은 성공합니다.
+- **활성 탭의 노트.** 노트의 탭을 떠나면 쓰기는 `other-document`로 거부됩니다. 그 탭이 다시 활성일 때,
+  Baram이 클릭할 때의 문서를 아직 지니고 있으면 바뀌지 않은 블록에 쓰는 것은 성공하고 — 예를 들어 큰 노트는
+  에디터를 지닐 수 있습니다 — 그렇지 않으면 `other-document`입니다.
 - **빠른 캡처 창.** 탭이 열려 있든 없든, 활성 탭이 무엇을 담았든 씁니다. 창이 닫힌 뒤에는 그 토큰이
   `not-editable`입니다.
 

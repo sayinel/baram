@@ -91,8 +91,8 @@ reason below. Branch on `code`, not on the message.
 | `code` | Reason in the message |
 |---|---|
 | `block-changed` | `the block changed after the click` — the user typed in it, changed its language or deleted it, for example |
-| `block-expired` | `the block's token has ended — its action is over, it was used, the plugin unloaded, the plugin's 17th live token ended it, or it is another plugin's` |
-| `other-document` | `the block's note is not the active tab` — or its editor has loaded the note again, as switching to source mode and back does |
+| `block-expired` | `the block's token is unknown or has ended — its action is over, it was used, the plugin unloaded, the plugin's 17th live token ended it, or it is another plugin's` |
+| `other-document` | `the block's note is not the active tab, or the note was loaded again after the click` — switching to source mode and back loads it again, for example |
 | `not-editable` | `the block's editor cannot be edited` — Quick Capture has closed, for example |
 | `surface-blocked` | the reason `ctx.editor` gives for its own `surface-blocked`: no file is open, the active tab is not markdown, it is in source mode, or it is still loading or being switched to |
 
@@ -115,8 +115,9 @@ A token remembers the editor that drew its block and the tab it held at the clic
 writes:
 
 - **In a note in the active tab.** Leave the note's tab and the write is refused
-  `other-document`. A large note can keep its editor while another tab is active; once its tab
-  is active again, a write to the unchanged block succeeds.
+  `other-document`. Once its tab is active again, a write to the unchanged block succeeds if
+  Baram still holds the document it had at the click — a large note can keep its editor, for
+  one — and is `other-document` otherwise.
 - **In the Quick Capture window**, whether or not a tab is open and whatever the active tab
   holds. Once the window has closed, its tokens are `not-editable`.
 
