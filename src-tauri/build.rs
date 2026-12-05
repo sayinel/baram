@@ -134,6 +134,7 @@ fn main() {
         "rename_namespace",
         "rename_tag",
         "replace_search_matches",
+        "rescan_index",
         "resolve_cross_vault_link",
         "resolve_settings",
         "restore_snapshot",

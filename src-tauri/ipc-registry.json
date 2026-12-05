@@ -232,6 +232,19 @@
       "description": "watcher 가 알린 경로 묶음으로 링크 인덱스를 지금 디스크에 맞춘다 — 노트는 다시 읽고, 그 밖의 파일은 링크 대상으로, 디렉터리는 비우고 다시 채우고, 없는 경로는 그 아래를 뺀다. 숨김 · SKIP_DIRS · symlink 는 건드리지 않는다. 읽기 답이 바뀌었을 수 있는 context id(contexts — 프런트가 vault:changed 로 알린다)와 링크 인덱스가 바뀌었는지(linksChanged — 프런트가 백링크 · 그래프를 다시 읽는다), 묶음의 노트 경로(notes)와 이름 없이 노트가 들고 났을 수 있는지(treeChanged — 둘 다 프런트가 §34 언링크드 멘션 검색을 다시 돌릴지 정한다)를 돌려준다(스펙 0072 §5.4)"
     },
     {
+      "name": "rescan_index",
+      "input": {
+        "root": "string"
+      },
+      "output": "IndexSyncAnswer",
+      "module": "index",
+      "spec": "§393",
+      "phase": 3,
+      "milestone": "M11",
+      "status": "implemented",
+      "description": "issue 824 — watcher 가 이벤트를 놓쳤을 때(file:rescan) 그 감시 root 를 같은 watcher 에 다시 watch 한 뒤, root 와 어느 쪽으로든 겹치는 디렉터리 context 가운데 live index 가 있는 것을 모두 디스크에서 다시 build 한다(coalesce 없이, 진행 중인 첫 build 는 publish 를 기다린 뒤). 다시 watch 가 실패하면 아무것도 다시 build 하지 않고 Err 를 돌려준다(프런트 batcher 가 backoff 뒤 다시 묻는다). 답은 sync_index_paths 와 같은 IndexSyncAnswer 이고, 다시 build 한 context 가 있으면 linksChanged · treeChanged 가 참, notes 는 비어 있다"
+    },
+    {
       "name": "rename_file_with_links",
       "input": {
         "oldPath": "string",
@@ -2203,6 +2216,17 @@
       "phase": 1,
       "milestone": "M2",
       "description": "파일 삭제 감지"
+    },
+    {
+      "name": "file:rescan",
+      "payload": {
+        "root": "string"
+      },
+      "module": "fs",
+      "spec": "§393",
+      "phase": 3,
+      "milestone": "M11",
+      "description": "issue 824 — OS 가 watcher 이벤트를 버렸다는 notify 의 알림(EventKind::Other + Flag::Rescan: macOS FSEvents MustScanSubDirs, Linux inotify 대기열 넘침, Windows 버퍼 넘침). 알림이 실은 경로와 무관하게 watch_dir 에 넘긴 감시 root 하나를 싣는다. 메인 창의 useVaultChangeSync 가 듣고 rescan_index 를 부른다. 다른 청취자(열린 탭, 파일 트리, task, git 배지)는 아직 듣지 않는다"
     },
     {
       "name": "file:open-request",

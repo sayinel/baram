@@ -4,6 +4,7 @@ use super::keys::*;
 use super::mutation::*;
 use super::query::*;
 use super::rename::*;
+use super::rescan::*;
 use super::state::*;
 use super::sync::*;
 use crate::context::{ContextInfo, ContextManager, ContextType, VaultType};
@@ -33,6 +34,7 @@ mod namespace;
 mod nested_roots;
 mod normalization;
 mod pdf_highlights;
+mod rescan;
 mod same_stem;
 mod stem_spelling;
 mod sync;
@@ -85,6 +87,37 @@ async fn incarnation_of(ctx: &ContextManager, id: &str) -> u64 {
 
 fn sources(backlinks: &[BacklinkResult]) -> Vec<&str> {
     backlinks.iter().map(|b| b.source_path.as_str()).collect()
+}
+
+/// The backlinks of `note`, sorted.
+async fn sources_of(state: &LinkIndexState, ctx: &ContextManager, note: &str) -> Vec<String> {
+    let found = get_backlinks_inner(state, ctx, note).await.unwrap();
+    let mut out: Vec<String> = sources(&found).into_iter().map(String::from).collect();
+    out.sort();
+    out
+}
+
+/// Whether the live index under `key` holds `note`.
+async fn knows(state: &LinkIndexState, key: &str, note: &str) -> bool {
+    state
+        .with_index(key, |idx| idx.unwrap().outgoing_resolved(note).is_some())
+        .await
+}
+
+/// `vault_with_a_link` (a.md → b.md), with `extra` files written first, built and published.
+async fn built(
+    ctx: &ContextManager,
+    extra: &[(&str, &str)],
+) -> (tempfile::TempDir, String, LinkIndexState) {
+    let (dir, root) = vault_with_a_link(ctx, "ctx-a", true).await;
+    for (file, content) in extra {
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    let state = LinkIndexState::new();
+    refresh_index_inner(&state, ctx, &root).await.unwrap();
+    (dir, root, state)
 }
 
 /// A build that has read the vault but not published yet — the window in
