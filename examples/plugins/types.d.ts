@@ -33,8 +33,8 @@ export interface CodeBlockRefusal extends Error {
  * error with no `code` is not one of these refusals.
  *
  * - `"block-changed"` — the block changed after the click
- * - `"block-expired"` — the block's token has ended — its action is over, it was used, or it is
- *   another plugin's
+ * - `"block-expired"` — the block's token has ended — its action is over, it was used, the
+ *   plugin unloaded, the plugin's 17th live token ended it, or it is another plugin's
  * - `"not-editable"` — the block's editor cannot be edited
  * - `"other-document"` — the block's note is not the active tab
  * - `"surface-blocked"` — the editor's document is not the active tab's content right now; the
@@ -82,8 +82,10 @@ export interface CodeBlocksAPI {
     register(lang: string, render: CodeBlockRenderer): Disposable;
     /**
      * §394 spec 0081 — replace the text of the block `block` names ({@link RenderedAction.block}). Its
-     * language stays, and the write is one undo step. It works once, while that action runs, and only
-     * while the block's note is the active tab or the block is in the quick capture window.
+     * language stays, and the write is one undo step. It works once, until its `block` ends (the
+     * action ends, the plugin unloads, or the plugin's 17th live `block` evicts it —
+     * {@link RenderedAction.block}), and only while the block's note is the active tab or the block
+     * is in the quick capture window.
      *
      * A refusal rejects with a {@link CodeBlockRefusal}. In the sandboxed tier `source` is capped at
      * 65,536 UTF-16 code units; a longer `source`, a malformed `block`, more than four code block

@@ -52,7 +52,7 @@ type FixedRefusal = Exclude<CodeBlockRefusalCode, "surface-blocked">;
 const REASONS: Record<FixedRefusal, string> = {
   "block-changed": "the block changed after the click",
   "block-expired":
-    "the block's token has ended — its action is over, it was used, or it is another plugin's",
+    "the block's token has ended — its action is over, it was used, the plugin unloaded, the plugin's 17th live token ended it, or it is another plugin's",
   "not-editable": "the block's editor cannot be edited",
   "other-document": "the block's note is not the active tab",
 };
