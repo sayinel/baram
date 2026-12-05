@@ -28,20 +28,28 @@ export function isActionResult(m: Fields): boolean {
   );
 }
 
-/** The target of an `invokeAction` — one of the two kinds, every field the right type. */
+/**
+ * The target of an `invokeAction` — one of the two kinds, every field the right type. A code block's
+ * `source` may be absent: the host staged it (spec 0081 D10).
+ */
 export function isActionTarget(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
   const t = value as Fields;
   if (t.kind === "panel") return typeof t.panelId === "string";
   return (
     t.kind === "codeBlock" &&
+    typeof t.block === "string" &&
     typeof t.lang === "string" &&
     (t.context === null || typeof t.context === "string") &&
-    (t.path === null || typeof t.path === "string")
+    (t.path === null || typeof t.path === "string") &&
+    (t.source === undefined || typeof t.source === "string")
   );
 }
 
-/** `render_get_source`: an id the host minted (`render-<n>`), bounded. */
+/**
+ * `render_get_source`: an id the host minted — `render-<n>`, or `action-<n>` for an action's staged
+ * source — bounded.
+ */
 export function isRenderGetSource(r: Fields): boolean {
   return isFrameId(r.id);
 }

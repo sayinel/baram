@@ -1,17 +1,27 @@
 // §394 spec 0073 §4 · D5 · D11 ③ · D17 · §6 — the trusted tier's ctx.codeBlocks and the claim both
-// tiers make at load.
-import type { PluginManifest, RenderedAction } from "../../types";
-
+// tiers make at load; spec 0081 D2 · D4 — the block token an action carries, and when it ends.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const { openUrl } = vi.hoisted(() => ({
+  openUrl: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
+
+import type { PluginManifest, RenderedAction } from "../../types";
+import type { Editor } from "@tiptap/core";
+
+import { serializeLiveDoc } from "../../../utils/editor/serialize-live-doc";
+import { codeOf } from "../../__tests__/real-editor";
 import { createExtensionContext } from "../../extension-context";
 import { promptRefusal, resetPromptGate } from "../../prompt-gate";
+import { CALL_TIMEOUT_MS } from "../../sandbox/sandbox-calls";
 import { unregisterPluginUI } from "../../trusted/ui-api";
 import {
   __resetCodeBlockRegistry,
   codeBlockRendererFor,
   onCodeBlockRegistryChange,
 } from "../code-block-registry";
+import { writeCodeBlockSource } from "../code-block-write";
 import {
   claimCodeBlocks,
   createCodeBlocksAPI,
@@ -22,6 +32,7 @@ import {
   onRendersInvalidated,
   requestRender,
 } from "../render-queue";
+import { blockEditor, resetBlockEditor } from "./block-editor";
 
 function manifest(
   id: string,
@@ -49,9 +60,19 @@ afterEach(() => {
   __resetCodeBlockRegistry();
   __resetRenderQueue();
   resetPromptGate();
+  resetBlockEditor();
 });
 
 const html = async () => ({ html: "<p>x</p>" });
+
+/** A judged click on `data-action` in the block at `at` of `editor`, drawn by the binding of ```x. */
+const click = (action: string, at: number, editor: Editor) =>
+  dispatchRenderedAction(codeBlockRendererFor("x")!, {
+    action,
+    editor,
+    info: { context: "c", lang: "x", path: "/v/a.md" },
+    pos: at,
+  });
 
 describe("claims and register (D5 · §6)", () => {
   /** What fails this: last-wins ownership, or a register that does not check the claim. The
@@ -172,6 +193,10 @@ describe("onAction — the second entrance of prompt rights (D11 ③)", () => {
    *  handler captured: `runPluginAction` logs a handler's throw and never rejects, so an `expect`
    *  inside the handler could not fail this row. */
   it("runs the handler with prompt rights and ends them when it settles", async () => {
+    const {
+      blocks: [at],
+      editor,
+    } = blockEditor("```x\nsrc\n```\n");
     const api = createCodeBlocksAPI(
       "a",
       claimCodeBlocks(manifest("a", ["x"]), "trusted"),
@@ -184,14 +209,16 @@ describe("onAction — the second entrance of prompt rights (D11 ③)", () => {
       during.push(promptRefusal("a"));
       received.push(action);
     });
-    await dispatchRenderedAction(codeBlockRendererFor("x")!, {
-      action: "go",
-      context: "c",
-      lang: "x",
-      path: "/v/a.md",
-    });
+    await click("go", at, editor);
     expect(received).toEqual([
-      { action: "go", context: "c", lang: "x", path: "/v/a.md" },
+      {
+        action: "go",
+        block: expect.stringMatching(/^[0-9a-f]{32}$/u),
+        context: "c",
+        lang: "x",
+        path: "/v/a.md",
+        source: "src",
+      },
     ]);
     expect(during).toEqual([null]);
     expect(promptRefusal("a")).toMatch(/commands is running/);
@@ -202,6 +229,10 @@ describe("onAction — the second entrance of prompt rights (D11 ③)", () => {
    *  the second handler still runs. The pair: the rejection still reaches the log. */
   it("keeps the rights until every handler settles when one rejects", async () => {
     const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const {
+      blocks: [at],
+      editor,
+    } = blockEditor("```x\nsrc\n```\n");
     const api = createCodeBlocksAPI(
       "a",
       claimCodeBlocks(manifest("a", ["x"]), "trusted"),
@@ -218,18 +249,100 @@ describe("onAction — the second entrance of prompt rights (D11 ③)", () => {
       await gate;
       refusal = promptRefusal("a");
     });
-    const dispatched = dispatchRenderedAction(codeBlockRendererFor("x")!, {
-      action: "go",
-      context: null,
-      lang: "x",
-      path: null,
-    });
+    const dispatched = click("go", at, editor);
     // A task boundary: the first handler has rejected by now.
     await new Promise((resolve) => setTimeout(resolve, 0));
     release();
     await dispatched;
     expect(refusal).toBeNull();
     expect(warned).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the action's block token (spec 0081 D2 · D4)", () => {
+  /** What fails this: releasing before the handler settles (the write after `await` is
+   *  block-expired), or never releasing (the write after the action passes). The handler's `await`
+   *  stands for an open prompt (spec 0081 §5-11). */
+  it("keeps the token alive while the handler awaits, and ends it when the action does", async () => {
+    const {
+      blocks: [at],
+      editor,
+    } = blockEditor("```x\nsrc\n```\n");
+    const api = createCodeBlocksAPI(
+      "a",
+      claimCodeBlocks(manifest("a", ["x"]), "trusted"),
+      [],
+    );
+    api.register("x", html);
+    let wrote: string | undefined = "(not run)";
+    let kept = "";
+    api.onAction(async (a) => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (a.action === "write")
+        wrote = codeOf(() => writeCodeBlockSource("a", a.block, "new"));
+      else kept = a.block;
+    });
+    await click("write", at, editor);
+    expect(wrote).toBeUndefined();
+    expect(serializeLiveDoc(editor)).toBe("```x\nnew\n```\n");
+    await click("keep", at, editor);
+    expect(codeOf(() => writeCodeBlockSource("a", kept, "late"))).toBe(
+      "block-expired",
+    );
+  });
+
+  /** What fails this: a token that outlives `runPluginAction`'s timeout — released only when the
+   *  handler itself settles, which this one never does (spec 0081 §5-11). The pair is the row above:
+   *  a handler that settles in time writes. */
+  it("lets a trusted handler that outlived CALL_TIMEOUT_MS write nothing", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const {
+      blocks: [at],
+      editor,
+    } = blockEditor("```x\nsrc\n```\n");
+    const api = createCodeBlocksAPI(
+      "a",
+      claimCodeBlocks(manifest("a", ["x"]), "trusted"),
+      [],
+    );
+    api.register("x", html);
+    let kept = "";
+    api.onAction((a) => {
+      kept = a.block;
+      return new Promise<void>(() => {});
+    });
+    vi.useFakeTimers();
+    const running = click("go", at, editor);
+    await vi.waitFor(() => expect(kept).not.toBe(""));
+    await vi.advanceTimersByTimeAsync(CALL_TIMEOUT_MS);
+    await running;
+    expect(codeOf(() => writeCodeBlockSource("a", kept, "late"))).toBe(
+      "block-expired",
+    );
+    expect(serializeLiveDoc(editor)).toBe("```x\nsrc\n```\n");
+  });
+
+  /** What fails this: dispatching without a token — the handler would run for a click whose
+   *  position names no block of the binding's language. The pair: the ```x block's own position
+   *  dispatches once. */
+  it("dispatches nothing for a position that holds no block of the binding's language", async () => {
+    const {
+      blocks: [y, x],
+      editor,
+    } = blockEditor("```y\nsrc\n```\n\n```x\nsrc\n```\n");
+    const api = createCodeBlocksAPI(
+      "a",
+      claimCodeBlocks(manifest("a", ["x"]), "trusted"),
+      [],
+    );
+    api.register("x", html);
+    const handler = vi.fn();
+    api.onAction(handler);
+    await click("go", y, editor);
+    await click("go", x + 1, editor);
+    expect(handler).toHaveBeenCalledTimes(0);
+    await click("go", x, editor);
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 });
 

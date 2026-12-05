@@ -4,13 +4,26 @@
 // late and unknown answers are dropped, an action's target is checked, and the two tiers draw the
 // same output for the same renderer.
 
-import type { ClaimedLang } from "../../rendered/code-blocks-api";
-import type { CodeBlockRenderer, SandboxContext } from "../../types";
-import type { PluginOp } from "../plugin-op";
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const { openUrl } = vi.hoisted(() => ({
+  openUrl: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
+
+import type { ClaimedLang } from "../../rendered/code-blocks-api";
+import type {
+  CodeBlockRenderer,
+  RenderedAction,
+  SandboxContext,
+} from "../../types";
+import type { PluginOp } from "../plugin-op";
+
 import { promptRefusal, resetPromptGate } from "../../prompt-gate";
+import {
+  blockEditor,
+  resetBlockEditor,
+} from "../../rendered/__tests__/block-editor";
 import {
   __resetCodeBlockRegistry,
   codeBlockRendererFor,
@@ -113,8 +126,22 @@ afterEach(() => {
   __resetCodeBlockRegistry();
   __resetRenderQueue();
   resetPromptGate();
+  resetBlockEditor();
   vi.useRealTimers();
 });
+
+/**
+ * The ```chart block of a published editor, as a click hands it to `dispatchRenderedAction`. The
+ * block is not drawn: `MockIntersectionObserver` reports no intersection until a test asks it to, so
+ * no render stages a source beside the action's.
+ */
+function chartBlock(source: string) {
+  const {
+    blocks: [at],
+    editor,
+  } = blockEditor("```chart\n" + source + "\n```\n");
+  return (action: string) => ({ action, editor, info: INFO, pos: at });
+}
 
 describe("register and invalidate in the sandbox (§4 · §6 · D17)", () => {
   /** What fails this: a sandbox that registers what the host refused to claim (the error list), or
@@ -433,8 +460,9 @@ describe("actions (D11 ③ · D13 · §6)", () => {
       });
     });
     const binding = codeBlockRendererFor("chart")!;
-    await dispatchRenderedAction(binding, { action: "go", ...INFO });
-    await dispatchRenderedAction(binding, { action: "fail", ...INFO });
+    const click = chartBlock("a");
+    await dispatchRenderedAction(binding, click("go"));
+    await dispatchRenderedAction(binding, click("fail"));
     expect(during).toEqual([null, null]);
     expect(promptRefusal("sb")).toMatch(/commands is running/);
   });
@@ -458,10 +486,10 @@ describe("actions (D11 ③ · D13 · §6)", () => {
         await slow;
       });
     });
-    const running = dispatchRenderedAction(codeBlockRendererFor("chart")!, {
-      action: "go",
-      ...INFO,
-    });
+    const running = dispatchRenderedAction(
+      codeBlockRendererFor("chart")!,
+      chartBlock("a")("go"),
+    );
     await vi.waitFor(() => expect(slowStarted).toBe(true));
     // Room for a premature answer to cross the pair and settle the dispatch.
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -479,6 +507,28 @@ describe("actions (D11 ③ · D13 · §6)", () => {
     ).rejects.toThrow(/malformed action target/);
   });
 
+  /** spec 0081 D10 — a code block target names its token, and its text when it rides the frame.
+   *  What fails this: an `isActionTarget` that reads no `block` or `source`. The pair is the row
+   *  below that hands the handler both. */
+  it("refuses a code block target without a block or with a non-string source", async () => {
+    const { session } = await start(() => {});
+    const target = {
+      context: null,
+      kind: "codeBlock",
+      lang: "chart",
+      path: null,
+    };
+    await expect(session.invokeAction(target as never, "x")).rejects.toThrow(
+      /malformed action target/,
+    );
+    await expect(
+      session.invokeAction(
+        { ...target, block: "0".repeat(32), source: 42 } as never,
+        "x",
+      ),
+    ).rejects.toThrow(/malformed action target/);
+  });
+
   /** D13 — the action ends at `CALL_TIMEOUT_MS`, and the rights with it. */
   it("ends rights when the sandbox never answers", async () => {
     let started = false;
@@ -489,15 +539,74 @@ describe("actions (D11 ③ · D13 · §6)", () => {
         return new Promise<void>(() => {});
       });
     });
+    const click = chartBlock("a");
     vi.useFakeTimers();
-    const running = dispatchRenderedAction(codeBlockRendererFor("chart")!, {
-      action: "go",
-      ...INFO,
-    });
+    const running = dispatchRenderedAction(
+      codeBlockRendererFor("chart")!,
+      click("go"),
+    );
     await vi.waitFor(() => expect(started).toBe(true));
     expect(promptRefusal("sb")).toBeNull();
     await vi.advanceTimersByTimeAsync(CALL_TIMEOUT_MS);
     await running;
     expect(promptRefusal("sb")).toMatch(/commands is running/);
+  });
+});
+
+describe("the action's block and source (spec 0081 D2 · D10)", () => {
+  /** What fails this: a target that drops `block` or `source` on the way — `wireSandboxCodeBlocks`
+   *  or the sandbox's `act` — or a small source sent through staging. */
+  it("hands the handler the clicked block's token and its text inline when small", async () => {
+    const received: RenderedAction[] = [];
+    const { staged } = await start((ctx) => {
+      ctx.codeBlocks.register("chart", () => ({ html: "" }));
+      ctx.codeBlocks.onAction((action) => {
+        received.push(action);
+      });
+    });
+    await dispatchRenderedAction(
+      codeBlockRendererFor("chart")!,
+      chartBlock("a")("go"),
+    );
+    expect(received).toEqual([
+      {
+        action: "go",
+        block: expect.stringMatching(/^[0-9a-f]{32}$/u),
+        ...INFO,
+        source: "a",
+      },
+    ]);
+    expect(staged).toEqual([]);
+  });
+
+  /** spec 0081 §5-1, the staging road. What fails this: an action frame that keeps a source over
+   *  the threshold inline (`staged` stays empty), a sandbox that reads `source` from the frame
+   *  alone (`seen` holds `undefined`), or a session that keeps the staged source after the action
+   *  ends. 2,500 Hangul syllables are 7,500 UTF-8 bytes — the render row's value. */
+  it("pulls a text over INLINE_SOURCE_MAX_FRAME_BYTES through staging, and forgets it when the action ends", async () => {
+    const korean = "한".repeat(2_500);
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const seen: string[] = [];
+    const { session, staged } = await start((ctx) => {
+      ctx.codeBlocks.register("chart", () => ({ html: "" }));
+      ctx.codeBlocks.onAction(async (action) => {
+        seen.push(action.source);
+        await gate;
+      });
+    });
+    const running = dispatchRenderedAction(
+      codeBlockRendererFor("chart")!,
+      chartBlock(korean)("go"),
+    );
+    await vi.waitFor(() => expect(seen).toEqual([korean]));
+    expect(staged).toEqual([korean]);
+    // A new session's first call: `SandboxCalls` raises its seq in `start` only, so this is `action-1`.
+    expect(session.renderSource("action-1")).toBe(korean);
+    open();
+    await running;
+    expect(session.renderSource("action-1")).toBeUndefined();
   });
 });

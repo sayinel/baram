@@ -84,6 +84,9 @@ export interface CodeBlocksAPI {
    * promise is pending, `ctx.prompts` may open — for at most 30 s; in the sandboxed tier that clock,
    * the one a command runs on, stops while a prompt is open and starts again from 30 s when it
    * closes.
+   *
+   * The action carries the clicked block: `block` names it while the action runs — it ends when the
+   * handler's promise settles or that clock runs out — and `source` is its text at the click.
    */
   onAction(
     handler: (action: RenderedAction) => Promise<void> | void,
@@ -1059,6 +1062,10 @@ export interface RegistryIndex {
 export interface RenderedAction extends CodeBlockInfo {
   /** The clicked element's `data-action` value. */
   action: string;
+  /** §394 spec 0081 — opaque; names the clicked block while this action runs. */
+  block: string;
+  /** The clicked block's text at the click. */
+  source: string;
 }
 
 /**

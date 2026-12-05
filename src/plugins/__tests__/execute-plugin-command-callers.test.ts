@@ -119,10 +119,10 @@ describe("who may start a plugin command", () => {
     // §394 — `runPluginAction` grants rights the way `beginPluginInvocation` does. Its callers are a
     // code block's click dispatch (`dispatchRenderedAction`) and a sandboxed panel's
     // (`dispatchPanelAction`). Production references to the two, by `grep -rn` over `src/` minus
-    // `__tests__/`: `dispatchRenderedAction` is called in `rendered-code-block-view.ts` and
-    // `dispatchPanelAction` in `panels-host.ts`, each inside the `action` handler that its view hands to
-    // `handleRenderedClicks` (after `isTrusted`). A new caller grants rights outside a click on plugin
-    // output.
+    // `__tests__/`: `dispatchRenderedAction` is called in `code-block-clicks.ts` (the `action` of
+    // `codeBlockClickHandlers`, which the code block view hands to `handleRenderedClicks`) and
+    // `dispatchPanelAction` in `panels-host.ts` (the `action` of `panelClickHandlers`), each after
+    // `isTrusted`. A new caller grants rights outside a click on plugin output.
     expect(runActionCallSites()).toEqual([
       "plugins/rendered/code-blocks-api.ts",
       "plugins/rendered/panels-host.ts",

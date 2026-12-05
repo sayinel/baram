@@ -1,7 +1,8 @@
 // §394 spec 0073 §4 · D5 · D11 ③ — the trusted tier's `ctx.codeBlocks`, the claim both tiers make
 // when a plugin loads, the `invalidate` rule both tiers apply, the host side of a sandboxed plugin's
 // renderers and actions (`wireSandboxCodeBlocks`, plan 0125 P10), the action dispatch both tiers'
-// blocks use, and the release every unload path runs (`unregisterPluginUI`, plan 0125 P24).
+// blocks use — which mints the clicked block's token for the action's run (spec 0081 D2 · D4) —
+// and the release every unload path runs (`unregisterPluginUI`, plan 0125 P24).
 
 import type {
   CodeBlockLangClaim,
@@ -17,6 +18,7 @@ import type {
   RenderedContent,
 } from "../types";
 import type { RendererBinding } from "./code-block-registry";
+import type { Editor } from "@tiptap/core";
 
 import { declaredCodeBlockLangs } from "../manifest-code-blocks";
 import { runPluginAction } from "../plugin-action";
@@ -29,10 +31,22 @@ import {
   releaseCodeBlockClaims,
   setCodeBlockActions,
 } from "./code-block-registry";
+import { issueBlockToken, releaseBlockToken } from "./code-block-write";
 import { forgetPluginRenders, invalidateRenders } from "./render-queue";
 
 /** One declared language as a load sees it — `CodeBlockLangClaim`, the `activate` frame's row. */
 export type ClaimedLang = CodeBlockLangClaim;
+
+/**
+ * §394 spec 0081 D2 — a judged click on `data-action` (`handleRenderedClicks`) in the block at `pos`
+ * of `editor`, with what the renderer is told about that block (`codeBlockInfo`).
+ */
+export interface RenderedClick {
+  action: string;
+  editor: Editor;
+  info: CodeBlockInfo;
+  pos: number;
+}
 
 /**
  * Claim `manifest`'s declared languages for its plugin, before its code runs (plan 0125 P10). A
@@ -113,16 +127,37 @@ export function createCodeBlocksAPI(
  * A real click on `data-action` (D11 ③): the plugin's action under prompt rights — at most
  * `CALL_TIMEOUT_MS` for a trusted handler; a sandboxed one ends at the session's own call timer,
  * which stops while a prompt is open (`SandboxSession.invokeAction`).
+ *
+ * spec 0081 D2 · D4 — the action carries a token for the clicked block and the block's text, minted
+ * here right before `runPluginAction` and released in the `finally` around it. No ```` ```lang ````
+ * block of the binding's language at `click.pos` (`issueBlockToken` → `null`) dispatches nothing.
+ * A token ends in four ways: this `finally`, a write that lands (`writeCodeBlockSource` calls
+ * `releaseBlockToken`), plugin unload (`unregisterPluginUI` calls `dropBlockTokens`), and the
+ * plugin's 17th live token (`issueAnchor` evicts the oldest anchor, `evictOldest`). This `finally`
+ * runs the moment the action ends: `runPluginAction` resolves right after its `end()` and never
+ * rejects.
  */
-export function dispatchRenderedAction(
+export async function dispatchRenderedAction(
   binding: RendererBinding,
-  action: RenderedAction,
+  click: RenderedClick,
 ): Promise<void> {
-  return runPluginAction(
+  const issued = issueBlockToken(
     binding.pluginId,
-    () => binding.act(action),
-    binding.tier === "trusted" ? CALL_TIMEOUT_MS : null,
+    click.editor,
+    click.pos,
+    binding.lang,
   );
+  if (issued === null) return;
+  const { block, source } = issued;
+  try {
+    await runPluginAction(
+      binding.pluginId,
+      () => binding.act({ ...click.info, action: click.action, block, source }),
+      binding.tier === "trusted" ? CALL_TIMEOUT_MS : null,
+    );
+  } finally {
+    releaseBlockToken(block);
+  }
 }
 
 /**
@@ -186,10 +221,12 @@ export function wireSandboxCodeBlocks(
   setCodeBlockActions(pluginId, (action) =>
     session.invokeAction(
       {
+        block: action.block,
         context: action.context,
         kind: "codeBlock",
         lang: action.lang,
         path: action.path,
+        source: action.source,
       },
       action.action,
     ),

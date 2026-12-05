@@ -18,6 +18,7 @@ import type {
 import type { SandboxTransport } from "./transport";
 
 import { logger } from "../../utils/logger";
+import { fitsInlineFrame } from "../rendered/limits";
 import { assertSerializable, isEditorRefusalCode } from "./protocol";
 import { SandboxCalls } from "./sandbox-calls";
 import { SandboxRenderCalls } from "./sandbox-render-calls";
@@ -34,6 +35,8 @@ const ACTIVATE_TIMEOUT_MS = import.meta.env.DEV ? 15_000 : 5_000;
 const ACTIVATE_RETRY_MS = 250;
 
 export type HostService = ServiceOf<SandboxHostRequest["kind"]>;
+/** The frame a `data-action` click goes as (`invokeAction`). */
+type ActionFrame = Extract<HostToSandbox, { type: "invokeAction" }>;
 /** The service a mediated request belongs to, from its `kind` prefix. */
 type ServiceOf<K> = K extends `${infer S}_${string}` ? S : never;
 
@@ -252,17 +255,36 @@ export class SandboxSession {
     this.transport.close();
   }
 
-  /** §394 spec 0073 D11 ③ · D13 — a `data-action` click, a call like a command (`SandboxCalls`). */
+  /**
+   * §394 spec 0073 D11 ③ · D13 — a `data-action` click, a call like a command (`SandboxCalls`).
+   * spec 0081 D10 — a code block's source rides the frame while it fits (`fitsInlineFrame`), as a
+   * render's does; otherwise the frame goes without it, and it is held under the call's id for
+   * `render_get_source` until the call settles.
+   */
   invokeAction(target: RenderActionTarget, action: string): Promise<void> {
     if (this.disposed)
       return Promise.reject(new Error("Sandbox session disposed"));
+    let release = () => {};
     return this.calls
-      .start("actionResult", `action:${action}`, (id) => ({
-        action,
-        id,
-        target,
-        type: "invokeAction",
-      }))
+      .start("actionResult", `action:${action}`, (id) => {
+        const frame: ActionFrame = { action, id, target, type: "invokeAction" };
+        if (
+          target.kind !== "codeBlock" ||
+          target.source === undefined ||
+          fitsInlineFrame(frame)
+        ) {
+          return frame;
+        }
+        release = this.renders.hold(id, target.source);
+        const { block, context, lang, path } = target;
+        return {
+          action,
+          id,
+          target: { block, context, kind: "codeBlock", lang, path },
+          type: "invokeAction",
+        };
+      })
+      .finally(() => release())
       .then(() => {});
   }
 
@@ -306,7 +328,10 @@ export class SandboxSession {
     return this.renders.start(lang, source, info);
   }
 
-  /** §394 — the source of a render waiting for its answer, for `render_get_source`. */
+  /**
+   * §394 — the source of a render waiting for its answer, or of an action whose frame went without
+   * it while that action runs, for `render_get_source`.
+   */
   renderSource(id: string): string | undefined {
     return this.renders.source(id);
   }

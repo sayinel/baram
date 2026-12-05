@@ -50,8 +50,9 @@ export type HostToSandbox =
       type: "activate";
     }
   | {
-      // §394 spec 0073 D11 ③ · D13 — a `data-action` click. `id` pairs the `actionResult`; it is a
-      // correlation id and nothing else. Ends at `CALL_TIMEOUT_MS` like `invokeCommand`.
+      // §394 spec 0073 D11 ③ · D13 — a `data-action` click. `id` pairs the `actionResult`, and names
+      // the staged source of a code block target sent without one (`render_get_source`, spec 0081
+      // D10). Ends at `CALL_TIMEOUT_MS` like `invokeCommand`.
       action: string;
       id: string;
       target: RenderActionTarget;
@@ -204,8 +205,9 @@ export type SandboxHostRequest =
       lang?: string;
     }
   | {
-      // §394 spec 0073 D13 — the source of render `id`, staged like a document read; the sandbox
-      // pulls it on its `readStaged` chain, so renders and document reads never race for the slot.
+      // §394 spec 0073 D13 — the source of render `id`, or of action `id` whose code block target
+      // came without it (spec 0081 D10), staged like a document read; the sandbox pulls it on its
+      // `readStaged` chain, so renders, actions and document reads never race for the slot.
       id: string;
       kind: "render_get_source";
     }
@@ -384,12 +386,18 @@ export function isEditorRefusalCode(
 /**
  * §394 spec 0073 D13 — what a `data-action` click names: a code block (its language, note and
  * context) or a sandboxed panel (plan B). The sandbox checks the shape (`isActionTarget`).
+ *
+ * spec 0081 D10 — a code block also names its token (`block`) and its text (`source`). `source`
+ * rides while the frame fits (`fitsInlineFrame`); absent, the sandbox pulls it by the frame's `id`
+ * (`render_get_source`).
  */
 export type RenderActionTarget =
   | {
+      block: string;
       context: null | string;
       kind: "codeBlock";
       lang: string;
       path: null | string;
+      source?: string;
     }
   | { kind: "panel"; panelId: string };

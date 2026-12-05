@@ -58,8 +58,9 @@ export const PANEL_UPDATE_INTERVAL_MS = 250;
 export const PANEL_UPDATE_BURST = 8;
 
 /**
- * D13 — a `renderCodeBlock` frame carries the source inline while the whole serialized frame is
- * at most this many UTF-8 bytes; above it the sandbox pulls the source (`render_get_source`). A
+ * D13 — a `renderCodeBlock` frame, and an `invokeAction` frame for a code block (spec 0081 D10),
+ * carries the source inline while the whole serialized frame is at most this many UTF-8 bytes
+ * (`fitsInlineFrame`); above it the sandbox pulls the source (`render_get_source`). A
  * margin under tauri's 8,192-byte direct-delivery threshold (`MAX_JSON_DIRECT_EXECUTE_THRESHOLD`
  * in tauri 2.12.2 `ipc/channel.rs`, the version Cargo.lock holds — the line reads the same in 2.12.1), because the host counts `JSON.stringify` + UTF-8 and Rust
  * counts its own serde_json output. Plan 0125 Task 11 measured the two on five frames — ASCII,
@@ -98,6 +99,14 @@ export const MAX_RENDER_ERROR_CHARS = 200;
 
 /** A lone surrogate only — in `u` mode a pair is one code point (the rule `prompt-shape.ts` uses). */
 const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
+
+/**
+ * Whether `frame`, serialized as the host sends it — `JSON.stringify`, counted in UTF-8 bytes —
+ * fits `INLINE_SOURCE_MAX_FRAME_BYTES`: the one rule a render's source and an action's ride by.
+ */
+export function fitsInlineFrame(frame: unknown): boolean {
+  return utf8Bytes(JSON.stringify(frame)) <= INLINE_SOURCE_MAX_FRAME_BYTES;
+}
 
 /** UTF-8 length of `text`. */
 export function utf8Bytes(text: string): number {
