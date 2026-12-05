@@ -128,7 +128,7 @@ write is `surface-blocked`, whichever note the active tab holds. A block in any 
 ## Version floor
 
 `setSource` and the action's `block` and `source` are newer than `context.codeBlocks`. Set
-`engines.baram` to the first Baram version whose docs list `setSource` — see
+`engines.baram` to the first release whose notes list `setSource` — see
 [Version floor](/en/docs/plugin-dev/manifest/#version-floor). On an older app that has
 `context.codeBlocks`, `ctx.codeBlocks.setSource` is `undefined` and an action carries no `block`
 or `source`.

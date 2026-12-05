@@ -1,6 +1,6 @@
 ---
 title: "코드 블록 원문 고치기"
-sourceHash: "15d2ce0ce1a2"
+sourceHash: "0e77605dc2db"
 ---
 
 코드 블록을 그리는 플러그인([코드 블록 렌더러](/ko/docs/plugin-dev/code-blocks/) 참조)은 사용자가 그림 안의
@@ -119,7 +119,7 @@ Baram 저장소의 예제 플러그인 `examples/plugins/tally-block`은 `name: 
 
 ## 버전 하한
 
-`setSource`와 action의 `block`·`source`는 `context.codeBlocks`보다 새것입니다. `engines.baram`을 `setSource`가
-문서에 처음 실린 Baram 버전으로 적으십시오 — [버전 하한](/ko/docs/plugin-dev/manifest/#버전-하한)을 보십시오.
+`setSource`와 action의 `block`·`source`는 `context.codeBlocks`보다 새것입니다. `engines.baram`을 릴리스 노트에
+`setSource`가 처음 실린 버전으로 적으십시오 — [버전 하한](/ko/docs/plugin-dev/manifest/#버전-하한)을 보십시오.
 `context.codeBlocks`가 있는 그보다 옛 앱에서는 `ctx.codeBlocks.setSource`가 `undefined`이고 action에 `block`과
 `source`가 없습니다.
