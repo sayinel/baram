@@ -102,7 +102,9 @@ these differences:
 
 - `data-note="notes/a.md"` is relative to the root of the vault or folder that is active **when the
   user clicks**: a panel belongs to no note. With no vault or folder active, or if the path is not a
-  note there, nothing opens and Baram says so.
+  note there, nothing opens and Baram says so. The destination attributes `data-block`,
+  `data-heading` and `data-line` work as in a code block — see
+  [Clicks](/en/docs/plugin-dev/code-blocks/#clicks).
 - A `data-note` and a `listDir("")` without a `context` do not always read the same vault. The click
   uses the vault or folder the app shows as active; `listDir` uses the one Baram's backend holds as
   active. The two can differ — for example while a note opened as a single file is active (a click
