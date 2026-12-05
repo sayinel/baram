@@ -212,7 +212,8 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
     expect(write(theirs, "a: 9", "q")).toBeUndefined();
   });
 
-  /** What fails this: a cap the namespace escapes, or an evicted token that still writes. */
+  /** What fails this: a cap the namespace escapes, an evicted token that still writes, or a cap
+   *  the `block-expired` sentence's "17th" no longer names. */
   it("keeps 16 tokens per plugin: minting a 17th leaves the first block-expired", () => {
     const {
       blocks: [first],
@@ -222,6 +223,9 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
       mint(editor, first),
     );
     expect(write(tokens[0])).toBe("block-expired");
+    expect(() => writeCodeBlockSource("p", tokens[0], "a: 2")).toThrow(
+      `${MAX_ANCHORS_PER_OWNER + 1}th`,
+    );
     expect(write(tokens.at(-1)!)).toBeUndefined();
   });
 

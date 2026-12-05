@@ -33,10 +33,11 @@ export interface CodeBlockRefusal extends Error {
  * error with no `code` is not one of these refusals.
  *
  * - `"block-changed"` — the block changed after the click
- * - `"block-expired"` — the block's token has ended — its action is over, it was used, the
- *   plugin unloaded, the plugin's 17th live token ended it, or it is another plugin's
+ * - `"block-expired"` — the block's token is unknown or has ended — its action is over, it was
+ *   used, the plugin unloaded, the plugin's 17th live token ended it, or it is another plugin's
  * - `"not-editable"` — the block's editor cannot be edited
- * - `"other-document"` — the block's note is not the active tab
+ * - `"other-document"` — the block's note is not the active tab, or the note was loaded again
+ *   after the click
  * - `"surface-blocked"` — the editor's document is not the active tab's content right now; the
  *   message gives the reason `ctx.editor` gives for its own `surface-blocked`
  */
