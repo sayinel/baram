@@ -124,6 +124,7 @@ export const TITLES = {
   "plugin-dev/editable-file-viewers": "Editable file viewers",
   "plugin-dev/context-prompts": "Context: prompts",
   "plugin-dev/code-blocks": "Code block renderers",
+  "plugin-dev/code-block-actions": "Rewriting a code block's source",
   "plugin-dev/sidebar-panels": "Sidebar panels",
   "plugin-dev/file-tree": "File tree decorations",
   "plugin-dev/context-ai-network-storage-settings": "Context: AI, network, storage, settings",
@@ -290,6 +291,8 @@ export const PAGES = [
   { slug: "plugin-dev/context-prompts" },
   // §394 스펙 0073 §9 — 이주 뒤에 새로 쓴 쪽이라 원문 이력(src·items)이 없다.
   { slug: "plugin-dev/code-blocks" },
+  // §394 스펙 0081 D11 · 계획 0134 — 이주 뒤에 새로 쓴 쪽이라 원문 이력(src·items)이 없다.
+  { slug: "plugin-dev/code-block-actions" },
   // §394 스펙 0073 §9 · 계획 0126 — 이주 뒤에 새로 쓴 쪽이라 원문 이력(src·items)이 없다.
   { slug: "plugin-dev/sidebar-panels" },
   // §395 스펙 0074 §9 · 계획 0127 — 이주 뒤에 새로 쓴 쪽이라 원문 이력(src·items)이 없다.

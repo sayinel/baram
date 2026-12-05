@@ -6,8 +6,9 @@ title: "Code block renderers"
 
 Draw a fenced code block of your own language — ```` ```backlinks ````, ```` ```chart ```` — as HTML or
 SVG of your making. You return strings; Baram sanitizes them and draws them in the block, inside
-a shadow root of their own. The markdown never changes: with your plugin turned off or removed,
-the block is an ordinary code block with the same text.
+a shadow root of their own. Drawing never changes the markdown: with your plugin turned off or
+removed, the block is an ordinary code block with the same text. Your plugin can rewrite the
+block's text from a click in the drawing — see [Rewriting a code block's source](/en/docs/plugin-dev/code-block-actions/).
 
 Both tiers get the same API, and a trusted plugin also returns strings, never DOM. The types are in
 `plugin-api.d.ts` (see [Using the public types](/en/docs/plugin-dev/entry-point-and-types/#using-the-public-types)).
@@ -16,12 +17,13 @@ Both tiers get the same API, and a trusted plugin also returns strings, never DO
 register(lang: string, render: CodeBlockRenderer): Disposable;
 invalidate(lang?: string): void;
 onAction(handler: (action: RenderedAction) => Promise<void> | void): Disposable;
+setSource(block: string, source: string): Promise<void>;
 
 // CodeBlockRenderer = (source: string, info: CodeBlockInfo)
 //                       => Promise<RenderedContent> | RenderedContent
 // CodeBlockInfo     = { lang: string; context: string | null; path: string | null }
 // RenderedContent   = { html: string; css?: string }
-// RenderedAction    = CodeBlockInfo & { action: string }
+// RenderedAction    = CodeBlockInfo & { action: string; block: string; source: string }
 ```
 
 ## Declaring languages
@@ -136,8 +138,9 @@ Baram receives every click in your output and decides what it does. A primary cl
   regard to case and the first match wins; a block ID matches a paragraph's or a heading's ID. A
   middle click opens the note at the destination too. Older apps ignore these attributes and open
   the note alone, so they do not raise the version floor.
-- `data-action="name"` (1–64 characters) — calls your `onAction` handlers with the name and the
-  block's `info`. Until every handler has settled,
+- `data-action="name"` (1–64 characters) — calls your `onAction` handlers with the name, the
+  block's `info`, its text and a token to rewrite it with
+  ([Rewriting a code block's source](/en/docs/plugin-dev/code-block-actions/)). Until every handler has settled,
   [`ctx.prompts`](/en/docs/plugin-dev/context-prompts/) may open: clicking your block is the user
   asking your plugin, as running one of its commands is. In the trusted tier that lasts at most 30
   seconds from the click; in the sandboxed tier the 30 seconds run as a command's do, from the
