@@ -436,6 +436,10 @@ export function buildAllowlist(): Map<string, Map<string, AllowEntry>> {
     [
       blockId,
       value([
+        // extensions/nodes/block-embed-detect.ts (2026-12-05) — reads a
+        // paragraph's spelled text with the reader's embed regex and turns the
+        // match into node attrs, for the embed input and paste rules.
+        "BLOCK_EMBED_RE",
         // extensions/nodes/block-reference.ts — InputRule/pasteRule matching
         // and §276.6 width parsing; turns already-typed text into node attrs.
         "BLOCK_REF_RE",
@@ -446,11 +450,15 @@ export function buildAllowlist(): Map<string, Map<string, AllowEntry>> {
         // components/editor/pdf/pdf-highlight-actions.ts — mints a random id,
         // no markdown in or out.
         "generateBlockId",
+        // extensions/nodes/block-embed-detect.ts — with BLOCK_EMBED_RE above.
+        "parseBlockEmbedMatch",
         "parseBlockRefMatch",
         "parseRefWidth",
         // components/editor/pdf/use-pdf-highlight-write-actions.ts — builds a
         // ((...)) string from attrs the caller already has (not from a live
-        // PM doc).
+        // PM doc); extensions/nodes/block-embed-detect.ts — spells one block
+        // reference node's attrs inside a paragraph it judges, the way saving
+        // does, without serializing the doc.
         "serializeBlockRef",
         // utils/editor/wikilink-nav.ts,
         // components/editor/pdf/pdf-highlight-sidecar.ts — inverse of the
