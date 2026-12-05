@@ -19,8 +19,11 @@ import { useEditorStore } from "../../stores/editor/editor";
 import { loadedTabId } from "../../utils/editor/programmatic-update";
 import { locateInContext } from "../locate-in-context";
 
-/** §394 spec 0081 D6 — what holds a clicked block's editor: the tab whose document it holds. */
-export type BlockSurface = { kind: "tab"; tabId: string };
+/**
+ * §394 spec 0081 D6 — what holds a clicked block's editor: the tab whose document it holds, or the
+ * quick-capture dialog's editor, which no tab holds.
+ */
+export type BlockSurface = { kind: "capture" } | { kind: "tab"; tabId: string };
 
 /**
  * `lang`'s block in the note `editor` holds, as `tier` is allowed to see it — or `null` while
@@ -43,18 +46,38 @@ export function codeBlockInfo(
 }
 
 /**
- * The tab whose document `editor` holds, as `heldFilePath` walks it but naming the tab rather than
- * its file: the loaded tab when `editor` is the shared editor. `null` for any other editor (a
- * keep-alive editor, the quick-capture dialog's, a test's — or any editor before `useTabSwitching`
- * publishes the map), and for the shared editor while no tab is loaded or the loaded tab lives in a
- * keep-alive editor.
+ * What holds `editor`'s document: the quick-capture dialog's editor (`captureDropAccess`); a
+ * keep-alive editor's own tab; or, for the shared editor, the loaded tab — as `heldFilePath` walks
+ * it but naming the tab rather than its file. `null` for any other editor (a test's, or any editor
+ * before `useTabSwitching` publishes the map), and for the shared editor while no tab is loaded or
+ * the loaded tab lives in a keep-alive editor.
  */
 export function heldSurface(editor: Editor): BlockSurface | null {
-  const { documentSurfaceAccess: access } = useEditorStore.getState();
-  if (access === null || access.editor !== editor) return null;
+  const {
+    captureDropAccess,
+    documentSurfaceAccess: access,
+    tabs,
+  } = useEditorStore.getState();
+  if (captureDropAccess?.editor === editor) return { kind: "capture" };
+  if (access === null) return null;
+  const pooled = tabs.find((tab) => access.keepaliveEditor(tab.id) === editor);
+  if (pooled !== undefined) return { kind: "tab", tabId: pooled.id };
+  if (access.editor !== editor) return null;
   const loaded = loadedTabId();
   if (loaded === null || access.keepaliveEditor(loaded) !== null) return null;
   return { kind: "tab", tabId: loaded };
+}
+
+/**
+ * The editor holding `tabId`'s document: its keep-alive editor, else the shared one — or `null`
+ * before `useTabSwitching` publishes the map. The shared editor is the answer only while `tabId`
+ * is the loaded tab, so call this after `editorSurfaceBlocked()` has passed for the active tab:
+ * its fourth check is `loadedTabId() === activeTabId`.
+ */
+export function editorOfTab(tabId: string): Editor | null {
+  const { documentSurfaceAccess: access } = useEditorStore.getState();
+  if (access === null) return null;
+  return access.keepaliveEditor(tabId) ?? access.editor;
 }
 
 /**

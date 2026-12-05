@@ -1,6 +1,6 @@
 // §394 spec 0081 §5 — a plugin rewrites the body of the code block the user clicked: the block
 // token minted for the click, D8's gates in order, and D7's write of the node's content as one
-// undo step — on the shared editor.
+// undo step — on the shared editor, a keep-alive editor and the quick-capture editor.
 import type { Node as PmNode } from "@tiptap/pm/model";
 
 import { undo } from "@tiptap/pm/history";
@@ -18,6 +18,7 @@ import type { Editor } from "@tiptap/core";
 import {
   anchorCount,
   MAX_ANCHORS_PER_OWNER,
+  verifyAnchor,
 } from "../../../extensions/plugins/selection-anchors";
 import { getSyntaxRevealExpanded } from "../../../extensions/plugins/syntax-reveal";
 import { collapseExpanded } from "../../../extensions/plugins/syntax-reveal-collapse";
@@ -31,6 +32,10 @@ import {
 import { serializeLiveDoc } from "../../../utils/editor/serialize-live-doc";
 import { codeOf } from "../../__tests__/real-editor";
 import { insertTextAt } from "../../editor-ops";
+import {
+  editorSurfaceBlocked,
+  setEditorSurfaceBlocked,
+} from "../../plugin-host-registry";
 import { unregisterPluginUI } from "../../trusted/ui-api";
 import {
   dropBlockTokens,
@@ -102,7 +107,7 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
     expect(issueBlockToken("p", editor, mine, "tally")).not.toBeNull();
   });
 
-  /** Review Focus 3. What fails this: a text hash only (a language change keeps the text), or a
+  /** spec 0081 §5-4. What fails this: a text hash only (a language change keeps the text), or a
    *  mapping that loses the block when an edit before it moves it. */
   it("refuses block-changed after the user edits, retypes the language of, or deletes the block — and writes after an edit to another block", () => {
     const edits: Array<(e: Editor, at: number) => void> = [
@@ -155,7 +160,7 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
     expect(editor.state.doc.childCount).toBe(2);
   });
 
-  /** §5-5 on the shared editor. The tab check and the anchor check both refuse this row (the
+  /** spec 0081 §5-5 on the shared editor. The tab check and the anchor check both refuse this row (the
    *  document the user left is not in the anchor's position table); the row that only the tab
    *  check refuses — a keep-alive editor, which keeps its document — is not on the shared editor.
    *  What fails this: a write into whatever document the editor holds now. */
@@ -184,7 +189,7 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
     );
   });
 
-  /** §5-7, the first four ends. What fails this: `dropAnchors(pluginId)` alone on unload — the
+  /** spec 0081 §5-7, the first four ends. What fails this: `dropAnchors(pluginId)` alone on unload — the
    *  `codeblock:` namespace survives and the count stays 1. */
   it("ends a token on a successful write, on release, for another plugin, and when the plugin unloads", () => {
     const {
@@ -220,7 +225,7 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
     expect(write(tokens.at(-1)!)).toBeUndefined();
   });
 
-  /** §5-8. What fails this: a token issued under the plugin's own id, the owner `ctx.editor`
+  /** spec 0081 §5-8. What fails this: a token issued under the plugin's own id, the owner `ctx.editor`
    *  checks refs against. */
   it("is not a ref: ctx.editor's insertText refuses it ref-unknown", () => {
     const {
@@ -239,7 +244,7 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
     expect(write(block)).toBeUndefined();
   });
 
-  /** §5-9. What fails this: the gates in another order, or a surface gate that is not the real
+  /** spec 0081 §5-9. What fails this: the gates in another order, or a surface gate that is not the real
    *  `editorSurfaceBlocked`. */
   it("refuses in D8's order — block-expired, then surface-blocked, then not-editable — and not-editable for an editor no tab holds", () => {
     const {
@@ -261,7 +266,7 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
     expect(write(mint(stray, blocksOf(stray)[0]))).toBe("not-editable");
   });
 
-  /** Review Focus 5, §5-10. What fails this: a fence the saved note closes early, which splits the
+  /** spec 0081 §5-10. What fails this: a fence the saved note closes early, which splits the
    *  block when the note is read again. */
   it("round-trips a source holding runs of three and four backticks as one block with that source", () => {
     const {
@@ -285,7 +290,7 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
 
   /** What fails this: a write that has to collapse the expansion first, or one the expansion's
    *  shifted positions send into the paragraph. */
-  it("writes past a syntax-reveal expansion the caret opened before the block (spec §6-1)", () => {
+  it("writes past a syntax-reveal expansion the caret opened before the block (spec 0081 §6-1)", () => {
     const { editor } = blockEditor("a **bold** b\n\n```tally\na: 1\n```\n");
     editor.commands.setTextSelection(5);
     expect(getSyntaxRevealExpanded(editor.state)).not.toBeNull();
@@ -298,7 +303,7 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
   /** What fails this: a mapping that reads an anchor start at the end of the changed range as
    *  deleted (`mapRange` looking at `deletedBefore` instead of `deletedAcross` gives
    *  `block-changed`). */
-  it("writes after an expanded image right before the block collapses between the click and the write (spec §6-1)", () => {
+  it("writes after an expanded image right before the block collapses between the click and the write (spec 0081 §6-1)", () => {
     const { editor } = blockEditor("![a](x.png)\n\n```tally\na: 1\n```\n");
     let img = -1;
     editor.state.doc.forEach((n, off) => {
@@ -334,5 +339,81 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
     expect(call).toThrow(TypeError);
     expect(call).toThrow(/codeBlocks\.setSource: source must be a string/);
     expect(write(block)).toBeUndefined();
+  });
+});
+
+describe("writeCodeBlockSource on a keep-alive or quick-capture editor (spec 0081 D6)", () => {
+  /** Tab t2 lives in `big`, a keep-alive editor; t1 is the shared editor's. `go` switches the
+   *  active tab; `keep` registers another editor as t2's. */
+  function keepAlive(): {
+    big: Editor;
+    go: (id: string) => void;
+    keep: (kept: Editor) => void;
+  } {
+    const { editor: shared } = blockEditor("other\n");
+    const big = mountedEditor(TWO);
+    const keep = (kept: Editor): void =>
+      useEditorStore.getState().registerDocumentSurfaceAccess({
+        editor: shared,
+        editorStateCache: new Map(),
+        isKeepaliveComplete: () => true,
+        keepaliveEditor: (id) => (id === "t2" ? kept : null),
+      });
+    keep(big);
+    const go = (id: string): void => {
+      useEditorStore.setState({ activeTabId: id });
+      markContentLoaded(id);
+    };
+    return { big, go, keep };
+  }
+
+  /** What fails this: no tab check — the anchor alone passes (asserted), so the write would land
+   *  in the note behind the active tab. */
+  it("refuses other-document while a keep-alive note waits behind another tab, and writes once it is back", () => {
+    const { big, go } = keepAlive();
+    go("t2");
+    const block = mint(big, blocksOf(big)[0]);
+    go("t1");
+    expect(verifyAnchor("codeblock:p", block, big.state.doc).ok).toBe(true);
+    expect(write(block)).toBe("other-document");
+    expect(serializeLiveDoc(big)).toBe(TWO);
+    go("t2");
+    expect(write(block)).toBeUndefined();
+    expect(serializeLiveDoc(big)).toBe(
+      "```tally\na: 2\n```\n\n```tally\na: 1\n```\n",
+    );
+  });
+
+  /** What fails this: writing to the active tab's editor (`getEditorInstance`), or the surface
+   *  gate on a capture block. The pair: the surface IS blocked (asserted), and a closed dialog is
+   *  not-editable. */
+  it("writes a quick-capture block with no tab open or the active tab in source mode, and leaves the tab's editor alone", () => {
+    const capture = mountedEditor(TWO);
+    useEditorStore.getState().registerCaptureDropAccess({ editor: capture });
+    const [first, second] = blocksOf(capture);
+    expect(write(mint(capture, first))).toBeUndefined(); // no tab, no surface map
+    const { editor: tab } = blockEditor(TWO);
+    setEditorSurfaceBlocked("the active tab is in source mode");
+    expect(editorSurfaceBlocked()).not.toBeNull();
+    expect(write(mint(capture, second), "a: 3")).toBeUndefined();
+    expect(serializeLiveDoc(capture)).toBe(
+      "```tally\na: 2\n```\n\n```tally\na: 3\n```\n",
+    );
+    expect(serializeLiveDoc(tab)).toBe(TWO);
+    const late = mint(capture, first);
+    capture.destroy();
+    useEditorStore.getState().registerCaptureDropAccess(null);
+    expect(write(late)).toBe("not-editable");
+  });
+
+  /** What fails this: no editor check — the destroyed editor then fails gate 3 with
+   *  `not-editable`; D8 puts gate 2 first. */
+  it("refuses other-document when another editor now holds the token's tab", () => {
+    const { big, go, keep } = keepAlive();
+    go("t2");
+    const block = mint(big, blocksOf(big)[0]);
+    keep(mountedEditor(TWO));
+    big.destroy();
+    expect(write(block)).toBe("other-document");
   });
 });

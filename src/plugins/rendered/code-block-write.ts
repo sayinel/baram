@@ -32,7 +32,7 @@ import { canUseEditorChrome } from "../../extensions/plugins/vim/vim-keys";
 import { useEditorStore } from "../../stores/editor/editor";
 import { dispatchAsUndoStep } from "../editor-ops";
 import { editorSurfaceBlocked } from "../plugin-host-registry";
-import { heldSurface } from "./code-block-info";
+import { editorOfTab, heldSurface } from "./code-block-info";
 import { CodeBlockRefusalError } from "./code-block-refusal";
 
 interface HeldToken {
@@ -111,8 +111,9 @@ export function releaseBlockToken(block: string): void {
  * gates pass in order:
  *
  * 1. the token is in the table and `pluginId`'s — else `block-expired`
- * 2. for a tab's editor, `editorSurfaceBlocked()` — else `surface-blocked`; then the token's tab
- *    is the active one — else `other-document`
+ * 2. for a tab's editor (a quick-capture editor skips this), `editorSurfaceBlocked()` — else
+ *    `surface-blocked`; then the token's tab is the active one and the editor holding it is the
+ *    token's — else `other-document`
  * 3. the token names a surface and its editor can be edited (`canUseEditorChrome`) — else
  *    `not-editable`
  * 4. the anchor still covers the block as it was at the click (`verifyAnchor`) — else
@@ -139,7 +140,10 @@ export function writeCodeBlockSource(
     if (blocked !== null) {
       throw new CodeBlockRefusalError("surface-blocked", blocked);
     }
-    if (useEditorStore.getState().activeTabId !== surface.tabId) {
+    if (
+      useEditorStore.getState().activeTabId !== surface.tabId ||
+      editorOfTab(surface.tabId) !== editor
+    ) {
       refuse("other-document");
     }
   }
