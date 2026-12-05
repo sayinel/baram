@@ -24,7 +24,9 @@ function step(source, index, by) {
   const counted = LINE_RE.exec(lines[index] ?? "");
   if (counted === null) return null;
   const number = counted[2];
-  lines[index] = lines[index].slice(0, -number.length) + String(Number(number) + by);
+  const value = Number(number);
+  if (!Number.isSafeInteger(value) || !Number.isSafeInteger(value + by)) return null;
+  lines[index] = lines[index].slice(0, -number.length) + String(value + by);
   return lines.join("\n");
 }
 function isRefusal(error) {

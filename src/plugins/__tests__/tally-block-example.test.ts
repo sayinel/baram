@@ -167,6 +167,20 @@ describe("baram-tally-block — the reference of writing back from a click (§39
     session.dispose();
   });
 
+  /** What fails this: a step without the `Number.isSafeInteger` check — `9007199254740993` reads
+   *  as `9007199254740992`, and adding one gives the same number, so the click would write
+   *  `big: 9007199254740992`, one less than the line holds. The pair is the row above: a small
+   *  number's line is written. */
+  it("writes nothing for a number past the safe integer range", async () => {
+    const { session, writes } = await wired();
+    await session.invokeAction(
+      { ...target, source: "big: 9007199254740993" },
+      "inc:0",
+    );
+    expect(writes).toEqual([]);
+    session.dispose();
+  });
+
   /** What fails this: drawing again on an uncoded failure, a refusal with a code that is not
    *  followed by `invalidate("tally")`, or an uncoded failure swallowed instead of reaching the log. */
   it("only draws again on a coded refusal, and leaves an uncoded failure to the log", async () => {

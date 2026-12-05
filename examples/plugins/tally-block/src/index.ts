@@ -8,8 +8,10 @@ import type {
  * §394 — the reference of writing back from a click (spec 0081 D11).
  *
  * A ```tally block holds `name: number` lines. Each such line is drawn with a minus and a plus
- * button; a click calls `ctx.codeBlocks.setSource` with the block's text where only that line's
- * number moved by one and every other byte is unchanged. The action's `block` token names the
+ * button; a click calls `ctx.codeBlocks.setSource` with the block's text where that line's number
+ * is one more or one less, written without leading zeros (`007` becomes `8`), and every other byte
+ * is unchanged. A number that is not a safe integer (`Number.isSafeInteger`), or would not be one
+ * after the step, is left as it is: the click writes nothing. The action's `block` token names the
  * block and `action.source` is its text at the click. A refusal carries a `code` (the block changed
  * after the click, its note is not the active tab, ...); the block on screen is then stale, so the
  * plugin draws it again and says nothing more. A failure without a `code` is not a refusal and is
@@ -53,13 +55,19 @@ function draw(source: string): RenderedContent {
   return { css: CSS, html: rows.join("") };
 }
 
-/** `source` with line `index`'s number moved by `step`; null when that line is not a counted one. */
+/**
+ * `source` with line `index`'s number moved by `by`; null when that line is not a counted one, or
+ * when the number or the result is not a safe integer — above `Number.MAX_SAFE_INTEGER` a number
+ * cannot hold every whole number, so `String` would write another one.
+ */
 function step(source: string, index: number, by: 1 | -1): null | string {
   const lines = source.split("\n");
   const counted = LINE_RE.exec(lines[index] ?? "");
   if (counted === null) return null;
   const number = counted[2];
-  lines[index] = lines[index].slice(0, -number.length) + String(Number(number) + by);
+  const value = Number(number);
+  if (!Number.isSafeInteger(value) || !Number.isSafeInteger(value + by)) return null;
+  lines[index] = lines[index].slice(0, -number.length) + String(value + by);
   return lines.join("\n");
 }
 
