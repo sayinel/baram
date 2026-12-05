@@ -34,6 +34,30 @@ export interface CodeBlockInfo {
   path: null | string;
 }
 
+/** §394 A refused `codeBlocks.setSource` rejects with this; its `code` says why (spec 0081 D9). */
+export interface CodeBlockRefusal extends Error {
+  code: CodeBlockRefusalCode;
+}
+
+/**
+ * §394 Why `codeBlocks.setSource` refused (spec 0081 D9). Branch on this, not on the message: an
+ * error with no `code` is not one of these refusals.
+ *
+ * - `"block-changed"` — the block changed after the click
+ * - `"block-expired"` — the block's token has ended — its action is over, it was used, or it is
+ *   another plugin's
+ * - `"not-editable"` — the block's editor cannot be edited
+ * - `"other-document"` — the block's note is not the active tab
+ * - `"surface-blocked"` — the editor's document is not the active tab's content right now; the
+ *   message gives the reason `ctx.editor` gives for its own `surface-blocked`
+ */
+export type CodeBlockRefusalCode =
+  | "block-changed"
+  | "block-expired"
+  | "not-editable"
+  | "other-document"
+  | "surface-blocked";
+
 /**
  * §394 Draws one block: the fenced source in, HTML · SVG and CSS out — strings, never DOM, in both
  * tiers (spec 0073 D3). A trusted renderer runs on the app's thread: only an asynchronous one can be

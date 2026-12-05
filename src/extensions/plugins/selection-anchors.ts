@@ -137,15 +137,17 @@ export function dropAnchors(owner: string): void {
  * Issue a ref for the current selection. `record: false` hands out an id that names
  * nothing — for a plugin that cannot write (spec §7.1). `implicit` anchors back a write
  * that passed no ref; they do not count toward the cap and the caller releases them.
+ * `selection` issues the ref for that selection instead — the state's selection is left
+ * alone (spec 0081 D5).
  */
 export function issueAnchor(
   owner: string,
   state: EditorState,
-  options: { implicit?: boolean; record?: boolean } = {},
+  options: { implicit?: boolean; record?: boolean; selection?: Selection } = {},
 ): string {
   const ref = crypto.randomUUID().replace(/-/gu, "");
   if (options.record === false) return ref;
-  const sel = state.selection;
+  const sel = options.selection ?? state.selection;
   const kind = anchorKindOfSelection(sel);
   const canonical = canonicalRangeText(state, sel.from, sel.to);
   const positions = new WeakMap<PmNode, "lost" | AnchorRange>();

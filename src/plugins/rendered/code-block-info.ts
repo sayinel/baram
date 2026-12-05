@@ -9,7 +9,8 @@
 // document no record names), or the active tab is still loading into it (a cold load installs its
 // first chunks and announces the tab only once the last chunk is in, `load-tab-content.ts`). In
 // both cases no note is named. The path goes through the one translation sandboxed file events use
-// (`locateInContext`).
+// (`locateInContext`). `heldSurface` reads the same map for a block token: the tab a write into a
+// clicked block must still find active (spec 0081 D6).
 
 import type { CodeBlockInfo, PluginTrust } from "../types";
 import type { Editor } from "@tiptap/core";
@@ -17,6 +18,9 @@ import type { Editor } from "@tiptap/core";
 import { useEditorStore } from "../../stores/editor/editor";
 import { loadedTabId } from "../../utils/editor/programmatic-update";
 import { locateInContext } from "../locate-in-context";
+
+/** §394 spec 0081 D6 — what holds a clicked block's editor: the tab whose document it holds. */
+export type BlockSurface = { kind: "tab"; tabId: string };
 
 /**
  * `lang`'s block in the note `editor` holds, as `tier` is allowed to see it — or `null` while
@@ -36,6 +40,21 @@ export function codeBlockInfo(
     lang,
     path: tier === "trusted" ? filePath : (located?.path ?? null),
   };
+}
+
+/**
+ * The tab whose document `editor` holds, as `heldFilePath` walks it but naming the tab rather than
+ * its file: the loaded tab when `editor` is the shared editor. `null` for any other editor (a
+ * keep-alive editor, the quick-capture dialog's, a test's — or any editor before `useTabSwitching`
+ * publishes the map), and for the shared editor while no tab is loaded or the loaded tab lives in a
+ * keep-alive editor.
+ */
+export function heldSurface(editor: Editor): BlockSurface | null {
+  const { documentSurfaceAccess: access } = useEditorStore.getState();
+  if (access === null || access.editor !== editor) return null;
+  const loaded = loadedTabId();
+  if (loaded === null || access.keepaliveEditor(loaded) !== null) return null;
+  return { kind: "tab", tabId: loaded };
 }
 
 /**

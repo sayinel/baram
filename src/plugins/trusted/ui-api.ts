@@ -25,6 +25,7 @@ import { RELEASED_MESSAGE, trustedLocate } from "../file-decorations/validate";
 import { pluginSourceLabel } from "../plugin-text";
 import { usePluginUIStore } from "../plugin-ui-store";
 import { clearPromptGate } from "../prompt-gate";
+import { dropBlockTokens } from "../rendered/code-block-write";
 import { releaseCodeBlocks } from "../rendered/code-blocks-api";
 import { releasePanels } from "../rendered/panel-contents";
 import { UI_CAPABILITIES } from "../types";
@@ -231,6 +232,8 @@ export function unregisterPluginUI(pluginId: string): void {
   releaseSwitches.delete(pluginId);
   releaseFileTree(pluginId);
   dropAnchors(pluginId);
+  // The `codeblock:` namespace, which `dropAnchors(pluginId)` does not match (spec 0081 D5).
+  dropBlockTokens(pluginId);
   usePluginUIStore.getState().unregisterPlugin(pluginId);
   document.head
     .querySelectorAll(`style[data-baram-plugin="${pluginId}"]`)

@@ -12,7 +12,7 @@ import {
   markContentLoaded,
   setTabLoading,
 } from "../../../utils/editor/programmatic-update";
-import { codeBlockInfo } from "../code-block-info";
+import { codeBlockInfo, heldSurface } from "../code-block-info";
 
 /** Stand-ins: `codeBlockInfo` tells editors apart by identity only. */
 const shared = {} as Editor;
@@ -167,5 +167,21 @@ describe("codeBlockInfo", () => {
     expect(codeBlockInfo(shared, "chart", "trusted")?.path).toBe(
       "/vaults/a/two.md",
     );
+  });
+});
+
+describe("heldSurface", () => {
+  /** §394 spec 0081 D6 — the tab a block token is bound to. What fails this: reading `loadedTabId`
+   *  without asking whether the editor is the shared one — any editor would then be t1's. */
+  it("names the tab the shared editor holds — and none while no tab is loaded, its tab is pooled, or for another editor", () => {
+    holding("/vaults/a/x.md");
+    expect(heldSurface(shared)).toEqual({ kind: "tab", tabId: "t1" });
+    expect(heldSurface({} as Editor)).toBeNull();
+    markContentLoaded("t2"); // t2 lives in `pooled`
+    expect(heldSurface(shared)).toBeNull();
+    forgetLoadedTab("t2");
+    expect(heldSurface(shared)).toBeNull();
+    useEditorStore.getState().registerDocumentSurfaceAccess(null);
+    expect(heldSurface(shared)).toBeNull();
   });
 });
