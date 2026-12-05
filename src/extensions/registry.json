@@ -330,9 +330,9 @@
       "milestone": "M7",
       "status": "implemented",
       "hasNodeView": true,
-      "inputRules": [],
+      "inputRules": ["{{embed"],
       "shortcuts": {},
-      "_note": "Block atom node with NodeView. Shows read-only preview of referenced block."
+      "_note": "Block atom node with NodeView. Shows read-only preview of referenced block. An input rule on the closing `}}` and a paste rule turn a paragraph that is `{{embed ((target#^id))}}` and nothing else into the block at once — judged by `block-embed-detect.ts`, which spells the paragraph as saving does and reads it with the reader's BLOCK_EMBED_RE; before them the line stayed a paragraph until the note was read again."
     },
     {
       "name": "tableOfContents",
