@@ -6,6 +6,14 @@ const { openUrl } = vi.hoisted(() => ({
   openUrl: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
+// `dispatchRenderedAction` wrapped in a `vi.fn` that calls the real one, so a row can count its calls.
+vi.mock("../code-blocks-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../code-blocks-api")>();
+  return {
+    ...actual,
+    dispatchRenderedAction: vi.fn(actual.dispatchRenderedAction),
+  };
+});
 
 import type { PluginManifest, RenderedAction } from "../../types";
 
@@ -15,7 +23,11 @@ import {
   __resetCodeBlockRegistry,
   codeBlockRendererFor,
 } from "../code-block-registry";
-import { claimCodeBlocks, createCodeBlocksAPI } from "../code-blocks-api";
+import {
+  claimCodeBlocks,
+  createCodeBlocksAPI,
+  dispatchRenderedAction,
+} from "../code-blocks-api";
 import { blockEditor, resetBlockEditor } from "./block-editor";
 
 const MANIFEST: PluginManifest = {
@@ -33,6 +45,7 @@ const MANIFEST: PluginManifest = {
 };
 
 afterEach(() => {
+  vi.mocked(dispatchRenderedAction).mockClear();
   __resetCodeBlockRegistry();
   resetPromptGate();
   resetBlockEditor();
@@ -91,6 +104,7 @@ describe("codeBlockClickHandlers (spec 0081 D2)", () => {
       () => "X",
     ).action("go");
     await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(dispatchRenderedAction).not.toHaveBeenCalled();
     expect(received).toEqual([]);
   });
 });

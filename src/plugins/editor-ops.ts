@@ -305,7 +305,8 @@ const UNPLACEABLE = {
  * typing after, since `applyTransaction` reads that mark before it looks for steps. Tiptap emits
  * `update`, the event autosave listens to, only when a transaction changed the document, so the
  * step-less one emits none (spec §14 — measured for inserts and `setMarkdown`; a `setMarkdown`
- * row counts one `update` per call, and so does a code block write).
+ * row counts one `update` per call). For a code block write, a `code-block-write.test.ts` row
+ * counts one.
  */
 export function dispatchAsUndoStep(
   target: Pick<PluginEditorHandle, "state" | "view">,

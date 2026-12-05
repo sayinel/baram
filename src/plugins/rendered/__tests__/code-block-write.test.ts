@@ -292,13 +292,18 @@ describe("writeCodeBlockSource (spec 0081 D4–D8)", () => {
     expect(blocks[1].attrs.language).toBe("tally");
   });
 
-  /** What fails this: a write that has to collapse the expansion first, or one the expansion's
-   *  shifted positions send into the paragraph. */
+  /** What fails this: a write that has to collapse the expansion first, or one at the block's
+   *  position from the click, which the expansion shifted into the paragraph. */
   it("writes past a syntax-reveal expansion the caret opened before the block (spec 0081 §6-1)", () => {
-    const { editor } = blockEditor("a **bold** b\n\n```tally\na: 1\n```\n");
+    const {
+      blocks: [at],
+      editor,
+    } = blockEditor("a **bold** b\n\n```tally\na: 1\n```\n");
+    const block = mint(editor, at);
     editor.commands.setTextSelection(5);
     expect(getSyntaxRevealExpanded(editor.state)).not.toBeNull();
-    expect(write(mint(editor, blocksOf(editor)[0]))).toBeUndefined();
+    expect(blocksOf(editor)[0]).not.toBe(at);
+    expect(write(block)).toBeUndefined();
     expect(serializeLiveDoc(editor)).toBe(
       "a **bold** b\n\n```tally\na: 2\n```\n",
     );

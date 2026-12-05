@@ -366,8 +366,9 @@ describe("setSource in the trusted tier (spec 0081 D2 · D8 · D9)", () => {
 
   /** spec 0081 §5-11. What fails this: a trusted setSource that throws synchronously (no promise
    *  to reject), a refusal that is not a `CodeBlockRefusal`, or the sandboxed tier's 64 KiB cap
-   *  applied here. The pair: the first write, inside the action, lands whole. */
-  it("rejects a CodeBlockRefusal once the action is over, and takes a source past the sandboxed cap", async () => {
+   *  applied here. The pair: the first write, inside the action, lands whole and uses the token
+   *  the second call passes. */
+  it("rejects a CodeBlockRefusal once its token is used, and takes a source past the sandboxed cap", async () => {
     const {
       blocks: [at],
       editor,

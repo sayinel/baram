@@ -99,7 +99,7 @@ async function start(
   const session: SandboxSession = new SandboxSession(
     host,
     createHostRequestHandler({
-      capabilities: ["codeblocks"],
+      capabilities: MANIFEST.capabilities,
       declaredSettings: [],
       declaredStatusBarIds: [],
       // Recorded, then applied by the loader's rule (`plugin-loader.ts` passes `invalidateDeclared`).
@@ -712,7 +712,8 @@ describe("setSource (spec 0081 D2 · D8 · D10)", () => {
 
   /** spec 0081 §5-11. What fails this: a token that outlives the action's call timer — released
    *  only when the sandbox answers, which this handler does after the timer has run out. The pair:
-   *  the row above writes from a handler that answers in time. */
+   *  "writes the clicked block with codeblocks alone, after the handler awaited" writes from a
+   *  handler that answers in time. */
   it("refuses block-expired to a sandboxed handler whose action timed out", async () => {
     const {
       blocks: [at],

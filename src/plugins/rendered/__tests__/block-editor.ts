@@ -62,8 +62,9 @@ export function mountedEditor(markdown: string): Editor {
 
 /**
  * Destroy the editors made since the last reset, and clear what `blockEditor` set: the store's
- * surfaces and tabs, and the two module variables a row can leave behind — `setTabLoading`'s set
- * and the surface gate's reason.
+ * surfaces and tabs, and three module variables a row can leave behind — `setTabLoading`'s set,
+ * the loaded tab `markContentLoaded` records (cleared by `forgetLoadedTab`), and the surface gate's
+ * reason.
  */
 export function resetBlockEditor(): void {
   for (const editor of made.splice(0)) {
