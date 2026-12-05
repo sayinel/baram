@@ -1,9 +1,9 @@
 // §394 spec 0073 D11 — the host receives and judges clicks inside a plugin-rendered area — a code
 // block, or a sandboxed panel (plan 0126). `click` and `auxclick` alike (a middle click must not
 // open a window either), from real user input only.
-// Three paths: `data-note` (open a note, ②), `data-action` (the plugin's handler, ③ — the second
-// entrance of prompt rights, `src/plugins/plugin-action.ts` from plan 0125 Task 6), `<a href>`
-// (①). There are no form inputs to judge — the sanitizer removed them.
+// Three paths: `data-note` (open a note, ②, with the destination spec 0080 reads),
+// `data-action` (the plugin's handler, ③ — the second entrance of prompt rights,
+// `src/plugins/plugin-action.ts` from plan 0125 Task 6), `<a href>` (①). There are no form inputs to judge — the sanitizer removed them.
 //
 // Which press routes (plan 0125 Task 5 ruling): a primary-button `click` takes all three paths; a
 // middle-button `auxclick` opens — a note or a link — and runs no action, as a middle click on a
@@ -18,8 +18,11 @@
 // `draggable`, so ProseMirror given such a `dragstart` drags the editor's selection, which may be
 // text elsewhere in the note, and a drop moves it.
 
+import type { ScrollTarget } from "../../utils/editor/pending-scroll";
+
 import { isAllowedLinkHref } from "../../utils/link-href";
 import { MAX_ACTION_CHARS } from "./limits";
+import { noteTargetOf } from "./note-target";
 
 /**
  * Where a judged click goes — a code block's view supplies these (plan 0125 Task 10), and a panel's
@@ -30,8 +33,11 @@ export interface RenderedClickHandlers {
   action(name: string): void;
   /** An absolute href the link policy allows. */
   link(href: string): void;
-  /** A `data-note` value, as written — Rust judges it (`plugin_note_link`). */
-  note(path: string): void;
+  /**
+   * A `data-note` value, as written — Rust judges it (`plugin_note_link`) — with the destination
+   * spec 0080 reads off the same element (`noteTargetOf`), or `null`.
+   */
+  note(path: string, target: null | ScrollTarget): void;
 }
 
 const XLINK_NS = "http://www.w3.org/1999/xlink";
@@ -146,7 +152,10 @@ function route(
 ): void {
   const note = target.getAttribute("data-note");
   if (note !== null) {
-    handlers.note(note);
+    handlers.note(
+      note,
+      noteTargetOf((n) => target.getAttribute(n)),
+    );
     return;
   }
   const action = target.getAttribute("data-action");
