@@ -6,6 +6,8 @@ import type { ConvertBlockFn } from "./convert-block-special";
 import type { Node as PmNode, Schema } from "@tiptap/pm/model";
 import type { Content } from "mdast";
 
+import { recordBlockSpans } from "./block-spans";
+
 /** Convert an mdast list node to PM list node (bulletList/orderedList/taskList) */
 export function convertListNode(
   node: Content,
@@ -156,6 +158,8 @@ function convertListItemChildren(
           ? schema.nodes.listItem.create(null, innerChildren)
           : schema.nodes.taskItem.create({ state }, innerChildren),
       );
+      // §313/§5.1 줄 매퍼가 목록 안에서 항목을 고를 수 있게 항목의 구간을 적는다.
+      recordBlockSpans(result, result.length - 1, child, child);
     }
   }
 

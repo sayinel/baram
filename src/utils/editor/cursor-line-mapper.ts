@@ -3,8 +3,10 @@
 // 오프셋 매퍼(`cursor-mapper.ts`)와 갈라져 있는 이유: 저쪽은 "이 글자가 어느 자리인가"를
 // 묻고 이쪽은 "이 **줄**이 어느 자리인가"를 묻는다. 줄은 블록보다 잘다 — 목록 하나는 여러
 // 줄이고, 코드 펜스 하나도 여러 줄이다 — 그래서 이쪽만이 컨테이너 안으로 내려간다.
+import type { BlockSpan } from "../../pipeline/block-spans";
 import type { Node as PMNode } from "@tiptap/pm/model";
 
+import { markdownToProsemirrorWithSpans } from "../../pipeline/md-to-pm";
 import {
   advancePastBlock,
   blockMatchText,
@@ -17,8 +19,20 @@ import {
  * ‼️ 계약은 "그 줄을 품은 **최상위** 블록의 시작"이 아니라 "그 줄 자체"다. 목록·인용문·
  * 표·코드 펜스는 여러 줄이면서 최상위 노드는 하나라, 블록 시작으로는 "이 목록의 세 번째
  * 항목"을 표현할 수 없다 — 항목 세 개가 전부 첫 항목으로 접혔다. 그래서 컨테이너 안으로
- * **내려간다**: 최상위에서 시작해 각 자식의 마크다운 구간을 재고, 목표 줄을 품은 자식으로
- * 한 단계씩 들어가 잎 텍스트블록에 닿으면 그 안에서의 문자 위치까지 짚는다.
+ * **내려간다**: 최상위에서 시작해 목표 줄을 품은 자식으로 한 단계씩 들어가 잎 텍스트블록에
+ * 닿으면 그 안에서의 문자 위치까지 짚는다.
+ *
+ * 자식이 마크다운의 어디부터 어디까지인지는 **파서가 정한다.** `content` 를 다시 변환하며
+ * 블록마다 그 블록을 낳은 mdast 노드의 구간을 받고(`markdownToProsemirrorWithSpans`), 그
+ * 새 문서와 `doc` 을 자식 번호로 나란히 걷는다. 호출마다 `content` 를 한 번 변환한다.
+ * ‼️ 구간을 PM 텍스트로 재던 때에는 텍스트가 닿지 않는 줄 — 닫는 펜스, setext 밑줄,
+ * 프론트매터를 닫는 `---`, 수식·html 처럼 PM 텍스트가 없는 atom 블록의 내용 줄 — 이 남아
+ * 다음 블록의 줄이 됐다. 다음이 embed 같은 atom 이면 남은 줄을 자기 줄로 가져갔고, 그 뒤의
+ * atom 은 전부 같은 수만큼 밀렸다.
+ *
+ * 돌려주는 위치는 `doc` 의 것이다. `doc` 은 새로 변환한 문서와 다를 수 있다 — 점진 로딩이
+ * 첫 덩어리만 올렸거나, 캐시된 탭에 저장하지 않은 편집이 있다. 그래서 구간은 두 노드의
+ * 모양이 맞는 단계에서만 쓴다(`descendBySpans`).
  *
  * 표만은 행에서 멈춘다. 마크다운의 한 줄은 셀이 아니라 **행** 하나이므로, 셀까지 내려가는
  * 것은 없는 정보를 지어내는 일이다.
@@ -38,19 +52,118 @@ export function mdLineToPmPos(
     targetOffset += lines[i].length + 1;
   }
 
-  return descendToOffset(
+  const fresh = markdownToProsemirrorWithSpans(content, doc.type.schema);
+  return descendBySpans(
     doc,
+    fresh.doc,
+    fresh.spans,
     0,
     content,
-    0,
-    content.length,
+    { end: content.length, start: 0 },
     targetOffset,
     false,
   );
 }
 
 /**
- * 노드가 차지하는 마크다운 구간의 끝.
+ * `live` 와 `fresh`(같은 마크다운을 새로 변환한 노드)를 나란히 놓고, `fresh` 자식의 구간으로
+ * `target` 을 품은 자식을 골라(`pickBySpan`) `live` 의 같은 번호 자식으로 내려간다.
+ *
+ * `live` 의 타입이나 자식 수가 `fresh` 와 다르거나 그 단계에서 구간으로 고를 수 없으면 그
+ * 단계부터는 옛 걸음(`descendToOffset`)이다. 고른 자식이 컨테이너면 그 타입은 다음 단계가
+ * 본다. 잎이나 텍스트블록이면 보지 않는다 — 어느 쪽이든 `live` 안의 유효한 위치다.
+ *
+ * 옛 걸음은 블록의 구간을 PM 텍스트로 재므로 위에 적은 결함을 그대로 가진다 — 다만
+ * `region`(이 노드의 구간) 안에 갇혀서, 이 노드의 줄이 이 노드 밖의 블록으로 새지 않는다.
+ * 최상위에서 모양이 다르면 `region` 은 문서 전체다.
+ */
+function descendBySpans(
+  live: PMNode,
+  fresh: PMNode,
+  spans: WeakMap<PMNode, BlockSpan>,
+  contentStart: number,
+  markdown: string,
+  region: BlockSpan,
+  target: number,
+  inTable: boolean,
+): number {
+  const sameShape =
+    live.type === fresh.type && live.childCount === fresh.childCount;
+  const picked = sameShape ? pickBySpan(fresh, spans, target) : null;
+  if (picked === null) {
+    return descendToOffset(
+      live,
+      contentStart,
+      markdown,
+      region.start,
+      region.end,
+      target,
+      inTable,
+    );
+  }
+
+  let childPos = contentStart;
+  for (let i = 0; i < picked.index; i++) childPos += live.child(i).nodeSize;
+  const child = live.child(picked.index);
+  const childContentStart = childPos + (child.isLeaf ? 0 : 1);
+  if (child.isTextblock) {
+    return offsetWithinTextblock(
+      child,
+      childContentStart,
+      markdown,
+      picked.span.start,
+      target,
+    );
+  }
+  // 표는 행에서 멈춘다 — 줄 하나가 행 하나이지 셀 하나가 아니다.
+  if (child.isLeaf || child.type.name === "tableRow") return childContentStart;
+  return descendBySpans(
+    child,
+    fresh.child(picked.index),
+    spans,
+    childContentStart,
+    markdown,
+    picked.span,
+    target,
+    inTable || child.type.name === "table",
+  );
+}
+
+/**
+ * 구간이 있는 자식 가운데 `target <= span.end` 인 첫 자식. 블록 사이의 빈 줄은 뒤 블록의
+ * 것이고, 모든 구간 뒤면 구간이 있는 마지막 자식이다.
+ *
+ * 구간이 없는 빈 텍스트블록은 후보가 아닐 뿐 건너뛴다. 예: `enrichWithEmptyParagraphs` 가
+ * 블록 사이의 남는 빈 줄을 지키려고 넣는 빈 문단 — 그 빈 줄은 위 규칙대로 뒤 블록에 간다.
+ * 다음 경우에는 고르지 않고 `null` 을 준다(호출자가 옛 걸음으로 내려간다):
+ * - 구간이 있는 자식이 없다. 예: 표의 행은 표 변환기가 만들고 블록 워커를 거치지 않는다.
+ * - 내용이 있는데 구간이 없는 자식을 목표보다 먼저 만난다. 예: 콜아웃 머리 줄에 이어 쓴
+ *   본문 문단(콜아웃 변환기가 위치 없는 mdast 문단을 지어 넘긴다), 토글의 요약(문단이나
+ *   제목 — `tryConvertToggle` 이 여는 html 에서 직접 만든다).
+ *   그 자식이 어느 줄인지 모르므로 구간으로 고르면 그 줄이 이웃 자식에게 간다.
+ */
+function pickBySpan(
+  parent: PMNode,
+  spans: WeakMap<PMNode, BlockSpan>,
+  target: number,
+): null | { index: number; span: BlockSpan } {
+  let last: null | { index: number; span: BlockSpan } = null;
+  for (let i = 0; i < parent.childCount; i++) {
+    const child = parent.child(i);
+    const span = spans.get(child);
+    if (span === undefined) {
+      if (child.isTextblock && child.content.size === 0) continue;
+      return null;
+    }
+    if (target <= span.end) return { index: i, span };
+    last = { index: i, span };
+  }
+  return last;
+}
+
+/**
+ * 노드가 차지하는 마크다운 구간의 끝 — 구간을 파서에서 읽을 수 없는 단계의 옛 걸음
+ * (`descendToOffset`)이 쓴다.
  *
  * ‼️ 글자 맞추기만으로는 부족하다. 그것은 노드의 **PM 텍스트**가 끝난 자리를 줄 뿐이라,
  * 텍스트보다 마크다운이 긴 노드 — 내용이 전부 인라인 atom인 항목(`- [ ] #work`), 위키링크만
@@ -73,7 +186,9 @@ function advanceRegion(
 }
 
 /**
- * `parent`의 자식들을 마크다운 구간과 나란히 걸으며 `target`을 품은 자식으로 내려간다.
+ * 옛 걸음: `parent`의 자식들을 마크다운 구간과 나란히 걸으며 `target`을 품은 자식으로
+ * 내려간다. 자식의 구간은 `advanceRegion`으로 잰다. `descendBySpans`가 구간으로 고를 수
+ * 없는 단계에서만 부른다.
  *
  * `parentContentStart`는 `parent`의 **내용 시작** PM 위치이고, `[regionStart, regionEnd]`는
  * 그 내용이 차지하는 마크다운 구간이다. 마지막 자식은 남은 구간을 전부 가져간다 —
