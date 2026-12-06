@@ -493,6 +493,16 @@ describe("mdLineToPmPos — 블록이 차지하는 줄은 파서가 정한다", 
     expect(landedAt(d, md, 18)).toBe("text:after");
   });
 
+  // 몸이 빈 토글의 자식은 요약과 빈 문단 하나다. 요약 뒤에 줄을 가진 형제가 없으면 요약이 토글의
+  // 나머지 줄을 갖는다 — 옛 걸음에 맡기면 마지막 자식인 빈 문단이 그 줄을 가져갔다.
+  it("몸이 빈 토글 — 요약 뒤의 빈 줄과 닫는 줄이 요약에 내린다", () => {
+    const md = "<details>\n<summary>T</summary>\n\n\n\n\n</details>\n";
+    const d = doc(md);
+    for (let line = 1; line <= 8; line++) {
+      expect(landedAt(d, md, line)).toBe("text:T");
+    }
+  });
+
   // 같은 탭 점프가 점진 로딩이 덩어리를 붙이는 도중에 오면, 에디터 문서의 최상위 자식은 새로
   // 변환한 문서의 앞부분과 같다. 그 앞부분에서는 구간으로 고른다.
   it("앞부분만 올라온 문서 — 올라온 embed 줄이 그 embed 에 내린다", () => {
@@ -536,6 +546,19 @@ describe("mdLineToPmPos — 블록이 차지하는 줄은 파서가 정한다", 
     expect(landedAt(live, APPENDED, 99)).toBe("text:new para typed");
   });
 
+  // 끝에 쓰다가 Enter 를 친 편집 — 마지막 블록이 바뀌고 블록이 하나 더해졌다. 두 문서의 최상위
+  // 자식이 `eq` 로 같은 앞부분 안의 줄은 그 뒤의 편집과 상관없이 구간으로 고른다.
+  const EDITED_TAIL = `a\n\n\`\`\`\nx\n\`\`\`\n\n${E1}\n\nlast\n`;
+  const editedTailLive = () =>
+    doc(`a\n\n\`\`\`\nx\n\`\`\`\n\n${E1}\n\nlast edited\n\nnew\n`);
+
+  it("마지막 블록을 고치고 블록을 더한 편집을 든 문서 — 같은 앞부분의 줄이 자기 블록에 내린다", () => {
+    const live = editedTailLive();
+    expect(landedAt(live, EDITED_TAIL, 1)).toBe("text:a");
+    expect(landedAt(live, EDITED_TAIL, 5)).toBe("text:x"); // 닫는 펜스
+    expect(landedAt(live, EDITED_TAIL, 7)).toBe("embed:b1");
+  });
+
   // 새 문서의 번호로 고르기만 하면 `live` 에 없는 자식을 찾는다.
   it("앞부분만 올라온 문서 — 아직 올라오지 않은 줄은 올라온 마지막 블록에 내린다", () => {
     const md = "# A\n\npara one\n\npara two\n";
@@ -544,10 +567,20 @@ describe("mdLineToPmPos — 블록이 차지하는 줄은 파서가 정한다", 
       live.resolve(mdLineToPmPos(live, md, line)).parent.textContent;
     expect(landed(3)).toBe("para one");
     expect(landed(5)).toBe("para one");
+    // 올라온 앞부분이 빈 줄을 지키는 빈 문단으로 끝나도 구간 있는 마지막 블록에 내린다.
+    const blankMd = "# A\n\npara one\n\n\n\npara two\n";
+    const full = doc(blankMd);
+    let loaded = 0;
+    for (let i = 0; i < 3; i++) loaded += full.child(i).nodeSize;
+    const blankLive = full.copy(full.content.cut(0, loaded)); // A, para one, 빈 문단
+    expect(blankLive.lastChild?.content.size).toBe(0);
+    expect(landedAt(blankLive, blankMd, 7)).toBe("text:para one");
   });
 
-  // 사용자가 본 문서 그대로(A11y-chip.md) — 53~54 줄의 빈 펜스가 남긴 닫는 줄이 뒤의 atom 을
-  // 하나씩 밀었다: 66 → `hello`(86), 62 → `hello`(86), 58 → 62 줄의 embed(80).
+  // 사용자가 본 문서 그대로(A11y-chip.md) — 53~54 줄의 빈 펜스가 남긴 닫는 줄 때문에 뒤의
+  // 줄들이 더 뒤의 블록에 내렸다. 고치기 전: 66 → `hello`(86), 62 → `hello`(86), 58 → 66 줄의
+  // embed(80). 맞는 자리는 아래 단언 그대로다: 66 → 66 줄의 embed(80), 62 → 62 줄의 embed(77),
+  // 58 → `[[A11y-chip]]` 문단(73).
   it("사용자 문서: 빈 펜스 뒤의 atom 들이 자기 줄에 내린다", () => {
     expect(landedOn(A11Y_CHIP, 66)).toBe("blockEmbed@80");
     expect(landedOn(A11Y_CHIP, 62)).toBe("blockEmbed@77");
