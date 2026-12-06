@@ -355,8 +355,15 @@ export function buildPipelineClosure(): Set<string> {
  * began asking that stack whether a highlight's shorthand reads back as its
  * text, which put it in the closure; its outside consumer is allowlisted in
  * `buildAllowlist()`.
+ * `block-spans.ts` was added 2026-12-06 (eleven → twelve, §313/§5.1): the
+ * recorder `convertBlockChildren` and `convert-list.ts` write each block's
+ * mdast position into while `markdownToProsemirrorWithSpans` runs. It holds
+ * no conversion logic. Its values are imported by `md-to-pm.ts` and
+ * `convert-list.ts`; outside the pipeline only the line mapper
+ * (`utils/editor/cursor-line-mapper.ts`) imports it, for the `BlockSpan` type.
  */
 export const MD_TO_PM_ROUTE_FILES: ReadonlySet<string> = new Set([
+  join(PIPELINE_DIR, "block-spans.ts"),
   join(PIPELINE_DIR, "convert-block-special.ts"),
   join(PIPELINE_DIR, "convert-inline-custom-marks.ts"),
   join(PIPELINE_DIR, "convert-inline-text.ts"),

@@ -7,12 +7,15 @@
 //   convert-block-special.ts     — toggle, definition list, block ID extraction
 //   convert-table-colwidths.ts   — colwidths HTML comment → table cell attrs
 //   reference-links.ts           — issue 546 reference resolution
+//   block-spans.ts               — §313 each block's markdown span, for the line mapper
 //
+import type { BlockSpan } from "./block-spans";
 import type { Node as PmNode, Schema } from "@tiptap/pm/model";
 import type { Content, PhrasingContent, Root, Text } from "mdast";
 
 import { classifyMediaSrc } from "../utils/media-src";
 import { BLOCK_EMBED_RE, parseBlockEmbedMatch } from "./block-id";
+import { collectBlockSpans, recordBlockSpans } from "./block-spans";
 import {
   extractBlockIdFromMdast,
   isDefinitionParagraph,
@@ -68,6 +71,17 @@ export function markdownToProsemirror(
   return mdastToProsemirror(enriched, schema);
 }
 
+/**
+ * §313/§5.1 `markdownToProsemirror` 와 같은 변환에, 블록마다 그 블록을 낳은 마크다운
+ * 구간을 곁들인다. 구간이 없는 노드도 있다 — `block-spans.ts` 참조.
+ */
+export function markdownToProsemirrorWithSpans(
+  markdown: string,
+  schema: Schema,
+): { doc: PmNode; spans: WeakMap<PmNode, BlockSpan> } {
+  return collectBlockSpans(() => markdownToProsemirror(markdown, schema));
+}
+
 /** §perf-large-file B1: Async pipeline — parse in Web Worker, convert on main thread. */
 export async function markdownToProsemirrorAsync(
   markdown: string,
@@ -103,8 +117,17 @@ function convertBlockChildren(children: Content[], schema: Schema): PmNode[] {
   const result: PmNode[] = [];
   let i = 0;
   let pendingColwidths: null | number[] = null;
+  // §313/§5.1 한 반복은 `children[runStart..i-1]` 을 먹고 `result[runFrom..]` 을 넣는다.
+  // 반복을 끝내는 `continue` 가 여럿이라 기록은 다음 반복의 머리와 루프 뒤에서 한다.
+  let runStart = 0;
+  let runFrom = 0;
 
   while (i < children.length) {
+    if (i > runStart) {
+      recordBlockSpans(result, runFrom, children[runStart], children[i - 1]);
+      runStart = i;
+      runFrom = result.length;
+    }
     const child = children[i];
 
     // §5.5: Detect colwidths HTML comment → store for next table
@@ -234,6 +257,9 @@ function convertBlockChildren(children: Content[], schema: Schema): PmNode[] {
     }
 
     i++;
+  }
+  if (i > runStart) {
+    recordBlockSpans(result, runFrom, children[runStart], children[i - 1]);
   }
 
   return result;
