@@ -74,6 +74,7 @@ export function createHostRequestHandler(
         return prompt(request, onToken);
       case "render_get_source":
       case "render_invalidate":
+      case "render_set_source":
         return render(request);
       case "settings_read":
         return settings(request);

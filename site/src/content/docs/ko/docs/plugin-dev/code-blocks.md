@@ -1,13 +1,14 @@
 ---
 title: "코드 블록 렌더러"
-sourceHash: "21dbdffd3f6f"
+sourceHash: "c7165e6bdd2a"
 ---
 
 ## `context.codeBlocks` (`codeblocks` 필요)
 
 자기 언어의 fenced 코드 블록 — ```` ```backlinks ````, ```` ```chart ```` — 을 직접 만든 HTML이나 SVG로
 그립니다. 플러그인은 문자열을 돌려주고, Baram이 그것을 걸러 블록 안의 자기만의 shadow root에 그립니다.
-마크다운은 바뀌지 않습니다. 플러그인을 끄거나 지우면 그 블록은 같은 글을 담은 평범한 코드 블록입니다.
+그리기는 마크다운을 바꾸지 않습니다. 플러그인을 끄거나 지우면 그 블록은 같은 글을 담은 평범한 코드 블록입니다.
+플러그인은 그림 안의 클릭으로 블록의 글을 고쳐 쓸 수 있습니다 — [코드 블록 원문 고치기](/ko/docs/plugin-dev/code-block-actions/) 참조.
 
 두 티어가 같은 API를 씁니다. trusted 플러그인도 DOM이 아니라 문자열을 돌려줍니다. 타입은
 `plugin-api.d.ts`에 있습니다([공개 타입 쓰기](/ko/docs/plugin-dev/entry-point-and-types/#공개-타입-쓰기) 참조).
@@ -16,12 +17,13 @@ sourceHash: "21dbdffd3f6f"
 register(lang: string, render: CodeBlockRenderer): Disposable;
 invalidate(lang?: string): void;
 onAction(handler: (action: RenderedAction) => Promise<void> | void): Disposable;
+setSource(block: string, source: string): Promise<void>;
 
 // CodeBlockRenderer = (source: string, info: CodeBlockInfo)
 //                       => Promise<RenderedContent> | RenderedContent
 // CodeBlockInfo     = { lang: string; context: string | null; path: string | null }
 // RenderedContent   = { html: string; css?: string }
-// RenderedAction    = CodeBlockInfo & { action: string }
+// RenderedAction    = CodeBlockInfo & { action: string; block: string; source: string }
 ```
 
 ## 언어 선언
@@ -121,7 +123,8 @@ UTF-8로 최대 64 KiB입니다. 앱의 CSS 변수는 블록 안까지 닿으므
   `data-line`보다 먼저이고 하나만 씁니다. 검사에 걸리는 값은 무시하고 다음 것을 보며, 남는 것이 없으면 노트만
   엽니다. `IndexBacklink.blockId`는 링크가 가리키는 쪽 노트의 블록이므로 백링크 행은 `data-line`을 쓰고, `data-block`은 `data-note`가 여는 노트의 블록이어야 합니다. 제목은 대소문자를 가리지 않고 맞추어 첫 일치를 쓰고, 블록 ID는 문단이나 제목의 ID와 맞춥니다. 가운데
   클릭도 목적지와 함께 노트를 엽니다. 옛 앱은 이 속성을 무시하고 노트만 열므로 버전 하한을 올릴 필요가 없습니다.
-- `data-action="name"`(1–64자) — 그 이름과 블록의 `info`로 `onAction` 핸들러를 부릅니다. 모든 핸들러가 끝날
+- `data-action="name"`(1–64자) — 그 이름, 블록의 `info`, 블록의 글, 그 글을 고쳐 쓸 토큰으로 `onAction` 핸들러를
+  부릅니다([코드 블록 원문 고치기](/ko/docs/plugin-dev/code-block-actions/) 참조). 모든 핸들러가 끝날
   때까지 [`ctx.prompts`](/ko/docs/plugin-dev/context-prompts/)를 열 수 있습니다 — 블록을 누르는 것은 플러그인의
   명령을 실행하는 것처럼 사용자가 그 플러그인에 묻는 일입니다. trusted 티어에서는 클릭부터 길어야 30초이고,
   sandboxed 티어에서는 그 30초가 명령의 것처럼 클릭부터, 그리고 선택창이나 입력창이 닫힐 때마다 다시 흐릅니다.

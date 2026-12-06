@@ -10,6 +10,8 @@ const DTS = resolve(__dirname, "../../../examples/plugins/plugin-api.d.ts");
 describe("the published plugin API names ctx.codeBlocks's types", () => {
   it.each([
     "CodeBlockInfo",
+    "CodeBlockRefusal",
+    "CodeBlockRefusalCode",
     "CodeBlockRenderer",
     "CodeBlocksAPI",
     "RenderedAction",

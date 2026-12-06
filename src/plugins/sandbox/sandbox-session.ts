@@ -18,7 +18,12 @@ import type {
 import type { SandboxTransport } from "./transport";
 
 import { logger } from "../../utils/logger";
-import { assertSerializable, isEditorRefusalCode } from "./protocol";
+import { fitsInlineFrame } from "../rendered/limits";
+import {
+  assertSerializable,
+  isCodeBlockRefusalCode,
+  isEditorRefusalCode,
+} from "./protocol";
 import { SandboxCalls } from "./sandbox-calls";
 import { SandboxRenderCalls } from "./sandbox-render-calls";
 
@@ -34,6 +39,8 @@ const ACTIVATE_TIMEOUT_MS = import.meta.env.DEV ? 15_000 : 5_000;
 const ACTIVATE_RETRY_MS = 250;
 
 export type HostService = ServiceOf<SandboxHostRequest["kind"]>;
+/** The frame a `data-action` click goes as (`invokeAction`). */
+type ActionFrame = Extract<HostToSandbox, { type: "invokeAction" }>;
 /** The service a mediated request belongs to, from its `kind` prefix. */
 type ServiceOf<K> = K extends `${infer S}_${string}` ? S : never;
 
@@ -64,7 +71,8 @@ export const INFLIGHT_BUDGET: Record<HostService, number> = {
   // §385 — one: a prompt occupies the user, and the app shows one at a time (spec 0061 D5). A
   // plugin's second request is refused here, before it reaches the gate.
   prompt: 1,
-  // §394 — render_get_source and render_invalidate: main-realm work like editor's.
+  // §394 — render_get_source, render_invalidate and render_set_source (spec 0081 D10): main-realm
+  // work like editor's.
   render: 4,
   // §260 Phase 4c — the `Record` did its job: adding `settings_read` would not compile
   // without a budget here. Same 4 as `editor` for the same reason (main-realm work, no
@@ -252,17 +260,36 @@ export class SandboxSession {
     this.transport.close();
   }
 
-  /** §394 spec 0073 D11 ③ · D13 — a `data-action` click, a call like a command (`SandboxCalls`). */
+  /**
+   * §394 spec 0073 D11 ③ · D13 — a `data-action` click, a call like a command (`SandboxCalls`).
+   * spec 0081 D10 — a code block's source rides the frame while it fits (`fitsInlineFrame`), as a
+   * render's does; otherwise the frame goes without it, and it is held under the call's id for
+   * `render_get_source` until the call settles.
+   */
   invokeAction(target: RenderActionTarget, action: string): Promise<void> {
     if (this.disposed)
       return Promise.reject(new Error("Sandbox session disposed"));
+    let release = () => {};
     return this.calls
-      .start("actionResult", `action:${action}`, (id) => ({
-        action,
-        id,
-        target,
-        type: "invokeAction",
-      }))
+      .start("actionResult", `action:${action}`, (id) => {
+        const frame: ActionFrame = { action, id, target, type: "invokeAction" };
+        if (
+          target.kind !== "codeBlock" ||
+          target.source === undefined ||
+          fitsInlineFrame(frame)
+        ) {
+          return frame;
+        }
+        release = this.renders.hold(id, target.source);
+        const { block, context, lang, path } = target;
+        return {
+          action,
+          id,
+          target: { block, context, kind: "codeBlock", lang, path },
+          type: "invokeAction",
+        };
+      })
+      .finally(() => release())
       .then(() => {});
   }
 
@@ -306,7 +333,10 @@ export class SandboxSession {
     return this.renders.start(lang, source, info);
   }
 
-  /** §394 — the source of a render waiting for its answer, for `render_get_source`. */
+  /**
+   * §394 — the source of a render waiting for its answer, or of an action whose frame went without
+   * it while that action runs, for `render_get_source`.
+   */
   renderSource(id: string): string | undefined {
     return this.renders.source(id);
   }
@@ -466,11 +496,16 @@ export class SandboxSession {
             type: "hostResponse",
             requestId,
             ok: false,
-            // §388 spec 0067 §10 — a listed refusal code crosses as a field so the plugin can
-            // branch on it, and only from the `editor` service: the codes are the editor API's
-            // contract, so a failure from any other service crosses as text only, whatever its
-            // thrown value carries.
-            ...(service === "editor" ? codeOf(err) : {}),
+            // §388 spec 0067 §10 · §394 spec 0081 D9 — a listed refusal code crosses as a field so
+            // the plugin can branch on it, judged per service: from `editor` only an editor
+            // refusal's code, from `render` only a code block refusal's. Each list is its API's
+            // contract, so a failure from any other service — or a code from the other list —
+            // crosses as text only, whatever its thrown value carries.
+            ...(service === "editor"
+              ? codeOf(err, isEditorRefusalCode)
+              : service === "render"
+                ? codeOf(err, isCodeBlockRefusalCode)
+                : {}),
             // ‼️ TRUNCATED (§260 Phase 4c security review, MEDIUM-2). This was the last
             // uncapped object-shaped frame: an `ai` rejection carries the PROVIDER's error
             // text, and `llm/claude.rs` builds it as `HTTP {status}: {body}` from the whole
@@ -527,10 +562,13 @@ export class SandboxSession {
  */
 export const MAX_FRAME_TEXT_CHARS = 4096;
 
-/** A thrown value's refusal code as a frame field, or nothing when it is not a listed code. */
-function codeOf(err: unknown): { code?: string } {
+/** A thrown value's refusal code as a frame field, or nothing when `listed` does not accept it. */
+function codeOf(
+  err: unknown,
+  listed: (value: unknown) => value is string,
+): { code?: string } {
   const code = (err as null | undefined | { code?: unknown })?.code;
-  return isEditorRefusalCode(code) ? { code } : {};
+  return listed(code) ? { code } : {};
 }
 
 /** One chunk per frame, each safely under the threshold. Never empty — `""` still answers. */

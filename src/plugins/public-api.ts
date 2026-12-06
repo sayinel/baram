@@ -6,8 +6,10 @@ export type {
   AICompleteOptions,
   AIModel,
   // §394 — `ctx.codeBlocks` for both tiers (spec 0073 §4): the API, a renderer's signature and its
-  // input, and what it returns.
+  // input, what it returns, and `setSource`'s refusal.
   CodeBlockInfo,
+  CodeBlockRefusal,
+  CodeBlockRefusalCode,
   CodeBlockRenderer,
   CodeBlocksAPI,
   CommandRegisterOptions,

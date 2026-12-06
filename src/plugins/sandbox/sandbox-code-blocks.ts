@@ -3,7 +3,8 @@
 // this realm, in the `activate` frame, which declared languages it holds; `register` binds a
 // renderer locally and the `ready` report names what was bound, `invalidate` crosses as
 // `render_invalidate`, and the host's `renderCodeBlock` / `invokeAction` frames come here — an
-// `invokeAction` for a panel goes on to the panels' handlers (`sandbox-ui.ts`, plan 0126 P26). A result
+// `invokeAction` for a panel goes on to the panels' handlers (`sandbox-ui.ts`, plan 0126 P26), and one
+// for a code block pulls its source as a render does when the frame came without it. A result
 // is checked before it is sent (`readRenderedContent`), so an over-cap one meets the fixed
 // sentence however far over it is. Unchecked, the host's `isRenderResult` would drop a frame whose
 // UTF-16 length already passes a cap and Rust a report over its 8 MiB cap — both unanswered, so
@@ -105,6 +106,16 @@ export function createSandboxCodeBlocks(deps: {
         },
       };
     },
+    // spec 0081 D2 · D10 — judged on the host as the trusted tier judges it; a refusal comes back
+    // as a `CodeBlockRefusal` (`refusalFrom` in `sandbox-client.ts`).
+    setSource(block, source) {
+      if (declared === null) {
+        throw new Error(codeBlocksDeniedMessage("setSource"));
+      }
+      return deps
+        .hostRequest({ block, kind: "render_set_source", source })
+        .then(() => undefined);
+    },
   };
 
   // P30 — the error crosses Rust's `serde_json::Value`, which refuses a lone surrogate: cut at a
@@ -125,9 +136,19 @@ export function createSandboxCodeBlocks(deps: {
         } else {
           const action: RenderedAction = {
             action: frame.action,
+            block: target.block,
             context: target.context,
             lang: target.lang,
             path: target.path,
+            // spec 0081 D10 — a source over the inline threshold was staged under this action's id.
+            source:
+              target.source ??
+              (
+                await deps.readStaged({
+                  id: frame.id,
+                  kind: "render_get_source",
+                })
+              ).payload,
           };
           // D11 ③ — as the trusted dispatch (`createCodeBlocksAPI`): every handler settles before
           // the answer goes, so one rejecting does not end the rights while another still runs.

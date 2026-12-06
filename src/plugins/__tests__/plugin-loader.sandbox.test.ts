@@ -957,9 +957,18 @@ describe("PluginLoader sandboxed path (§260 3c-1)", () => {
       expect(binding.tier).toBe("sandboxed");
       await binding.render("s", info);
       expect(renderCodeBlock).toHaveBeenCalledWith("chart", "s", info);
-      await binding.act({ action: "go", ...info });
+      // What fails this: `wireSandboxCodeBlocks` not copying `block` and `source` into the target.
+      const block = "0123456789abcdef0123456789abcdef";
+      await binding.act({ action: "go", block, ...info, source: "s" });
       expect(invokeAction).toHaveBeenCalledWith(
-        { context: "ctx-1", kind: "codeBlock", lang: "chart", path: "a.md" },
+        {
+          block,
+          context: "ctx-1",
+          kind: "codeBlock",
+          lang: "chart",
+          path: "a.md",
+          source: "s",
+        },
         "go",
       );
 

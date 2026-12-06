@@ -18,8 +18,6 @@
 // (plan 0125 P29) — and since a tab switch in the shared editor may keep this view for the next
 // note's block, the content-loaded notice draws it again when that note differs.
 
-import { openUrl } from "@tauri-apps/plugin-opener";
-
 import type { Locale } from "../../../i18n";
 import type { RendererBinding } from "../../../plugins/rendered/code-block-registry";
 import type { CodeBlockInfo } from "../../../plugins/types";
@@ -28,15 +26,14 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import type { NodeView, EditorView as PMView } from "@tiptap/pm/view";
 
 import { t } from "../../../i18n";
+import { codeBlockClickHandlers } from "../../../plugins/rendered/code-block-clicks";
 import { codeBlockInfo } from "../../../plugins/rendered/code-block-info";
 import { codeBlockRendererFor } from "../../../plugins/rendered/code-block-registry";
-import { dispatchRenderedAction } from "../../../plugins/rendered/code-blocks-api";
 import { registerDueRedraw } from "../../../plugins/rendered/due-redraws";
 import {
   RENDERED_BLOCK_MAX_HEIGHT_PX,
   SOURCE_DEBOUNCE_MS,
 } from "../../../plugins/rendered/limits";
-import { openPluginNoteLink } from "../../../plugins/rendered/note-link";
 import {
   onRendersInvalidated,
   requestRender,
@@ -52,7 +49,6 @@ import {
 import { watchVisibility } from "../../../plugins/rendered/visibility";
 import { useSettingsStore } from "../../../stores/settings/store";
 import { subscribeContentLoaded } from "../../../utils/editor/programmatic-update";
-import { logger } from "../../../utils/logger";
 import { PLUGIN_BLOCK_MARKER } from "../../../utils/plugin-block-marker";
 import { CodeBlockNodeView } from "./code-block-node-view";
 import { onFirstVisible } from "./lazy-visible";
@@ -173,29 +169,13 @@ export class RenderedCodeBlockView implements NodeView {
     tiptapEditor.on("selectionUpdate", onSelection);
     this.disposers.push(
       () => tiptapEditor.off("selectionUpdate", onSelection),
-      handleRenderedClicks(shadow, {
-        // A click lands on a block on screen, whose editor holds a nameable note; `null` (no
-        // note to name) dispatches nothing, and a note link without a context is refused.
-        action: (name) => {
-          const info = this.info();
-          if (info !== null) {
-            void dispatchRenderedAction(binding, { action: name, ...info });
-          }
-        },
-        link: (href) => {
-          openUrl(href).catch((err: unknown) => {
-            logger.error("[PluginBlock] opening a link failed:", err);
-          });
-        },
-        note: (path, target) => {
-          void openPluginNoteLink(
-            this.info()?.context ?? null,
-            path,
-            badge.textContent ?? "",
-            target,
-          );
-        },
-      }),
+      handleRenderedClicks(
+        shadow,
+        codeBlockClickHandlers(
+          { binding, editor: tiptapEditor, getPos },
+          () => badge.textContent ?? "",
+        ),
+      ),
       // P29 — a tab switch in the shared editor may keep this view for the next note's block; with
       // the same source nothing else would draw it again. A view still waiting for a note it can name
       // (`draw` met `null` and left it stale) draws now too; one never asked to draw has nothing to

@@ -12,7 +12,7 @@ import {
   markContentLoaded,
   setTabLoading,
 } from "../../../utils/editor/programmatic-update";
-import { codeBlockInfo } from "../code-block-info";
+import { codeBlockInfo, editorOfTab, heldSurface } from "../code-block-info";
 
 /** Stand-ins: `codeBlockInfo` tells editors apart by identity only. */
 const shared = {} as Editor;
@@ -55,6 +55,7 @@ function holding(t1: string, t2 = "/vaults/a/other.md"): void {
 
 afterEach(() => {
   useEditorStore.getState().registerDocumentSurfaceAccess(null);
+  useEditorStore.getState().registerCaptureDropAccess(null);
   useEditorStore.setState({ activeTabId: null, tabs: [] } as never);
   useContextStore.setState({ contexts: [] } as never);
 });
@@ -167,5 +168,37 @@ describe("codeBlockInfo", () => {
     expect(codeBlockInfo(shared, "chart", "trusted")?.path).toBe(
       "/vaults/a/two.md",
     );
+  });
+});
+
+describe("heldSurface", () => {
+  /** §394 spec 0081 D6 — the tab a block token is bound to. What fails this: reading `loadedTabId`
+   *  without asking whether the editor is the shared one — any editor would then be t1's. */
+  it("names the tab the shared editor holds — and none while no tab is loaded, its tab is pooled, or for another editor", () => {
+    holding("/vaults/a/x.md");
+    expect(heldSurface(shared)).toEqual({ kind: "tab", tabId: "t1" });
+    expect(heldSurface({} as Editor)).toBeNull();
+    markContentLoaded("t2"); // t2 lives in `pooled`
+    expect(heldSurface(shared)).toBeNull();
+    forgetLoadedTab("t2");
+    expect(heldSurface(shared)).toBeNull();
+    useEditorStore.getState().registerDocumentSurfaceAccess(null);
+    expect(heldSurface(shared)).toBeNull();
+  });
+
+  /** What fails this: `toEqual` on the stand-ins passes swapped, so identity is asserted with
+   *  `toBe`; a `heldSurface` that ignores the keep-alive map or the capture access gives null. */
+  it("names a keep-alive editor's own tab and the quick-capture editor, and which editor holds a tab", () => {
+    holding("/vaults/a/x.md");
+    expect(heldSurface(pooled)).toEqual({ kind: "tab", tabId: "t2" });
+    const capture = {} as Editor;
+    useEditorStore.getState().registerCaptureDropAccess({ editor: capture });
+    expect(heldSurface(capture)).toEqual({ kind: "capture" });
+    expect(editorOfTab("t1")).toBe(shared); // `toBe`: both stand-ins are `{}`, so `toEqual` passes swapped
+    expect(editorOfTab("t2")).toBe(pooled);
+    useEditorStore.getState().registerCaptureDropAccess(null);
+    useEditorStore.getState().registerDocumentSurfaceAccess(null);
+    expect(heldSurface(capture)).toBeNull();
+    expect(editorOfTab("t1")).toBeNull();
   });
 });

@@ -296,17 +296,22 @@ const UNPLACEABLE = {
 } as const;
 
 /**
- * Spec §5 — send a write as its own undo step: every insert, and `setMarkdown` (plan 0117
- * Ruling 22). `prosemirror-history` adds a transaction to the previous undo group when it
- * comes within `newGroupDelay` (500 ms) of the previous transaction and touches the range that
- * one changed — and a whole-document replace touches every range. `closeHistory` on the write
- * parts it from the user's typing before it; a step-less transaction carrying `closeHistory`
- * parts it from the typing after, since `applyTransaction` reads that mark before it looks
- * for steps. Tiptap emits `update`, the event autosave listens to, only when a transaction
- * changed the document, so the step-less one emits none (spec §14 — measured for inserts and
- * `setMarkdown`; a `setMarkdown` row counts one `update` per call).
+ * Spec §5 — send a write as its own undo step: every insert, `setMarkdown` (plan 0117
+ * Ruling 22), and a code block's new source (`code-block-write.ts`, spec 0081 D7).
+ * `prosemirror-history` adds a transaction to the previous undo group when it comes within
+ * `newGroupDelay` (500 ms) of the previous transaction and touches the range that one changed —
+ * and a whole-document replace touches every range. `closeHistory` on the write parts it from
+ * the user's typing before it; a step-less transaction carrying `closeHistory` parts it from the
+ * typing after, since `applyTransaction` reads that mark before it looks for steps. Tiptap emits
+ * `update`, the event autosave listens to, only when a transaction changed the document, so the
+ * step-less one emits none (spec §14 — measured for inserts and `setMarkdown`; a `setMarkdown`
+ * row counts one `update` per call). For a code block write, a `code-block-write.test.ts` row
+ * counts one.
  */
-function dispatchAsUndoStep(target: PluginEditorHandle, tr: Transaction): void {
+export function dispatchAsUndoStep(
+  target: Pick<PluginEditorHandle, "state" | "view">,
+  tr: Transaction,
+): void {
   closeHistory(tr);
   target.view.dispatch(tr);
   target.view.dispatch(closeHistory(target.state.tr));

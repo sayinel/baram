@@ -120,6 +120,19 @@ describe("every capability has translations in both locales", () => {
     expect(ko, `ko.json is missing ${key}`).toHaveProperty([key]);
   });
 
+  /** spec 0081 D3 — the copy grew with the right; no test pinned the old one. */
+  it("words codeblocks as drawing and rewriting the clicked block's source, in both catalogs", () => {
+    expect(en["plugin.capability.codeblocks"]).toBe(
+      "Draw code blocks of the languages it declares, and rewrite the source of a block you click in",
+    );
+    expect(ko["plugin.capability.codeblocks"]).toBe(
+      "선언한 언어의 코드 블록을 그리고, 사용자가 누른 그 블록의 원문을 고칠 수 있습니다",
+    );
+    expect(CAPABILITY_DESCRIPTIONS.codeblocks).toBe(
+      ko["plugin.capability.codeblocks"],
+    );
+  });
+
   // The verbatim-copy check that used to live here has been removed, not relaxed.
   // `src/i18n/__tests__/locale-parity.test.ts` asserts the same property over EVERY key,
   // plugin keys included, and it owns the one allowlist of genuinely locale-independent

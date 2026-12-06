@@ -237,6 +237,29 @@ describe("selection anchors (spec 0067 §7)", () => {
     editor.destroy();
   });
 
+  /** What fails this: ignoring `selection` — the ref is then the caret's, a "text" one. */
+  it("issues a node ref for a selection it is given, leaving the state's selection alone (spec 0081 D5)", () => {
+    const editor = editorWith("p\n\n```x\na\n```\n");
+    let at = -1;
+    editor.state.doc.forEach((n, off) => {
+      if (n.type.name === "codeBlock") at = off;
+    });
+    const before = editor.state.selection;
+    const ref = issueAnchor(OWNER, editor.state, {
+      selection: NodeSelection.create(editor.state.doc, at),
+    });
+    expect(anchorKindOf(OWNER, ref)).toBe("node");
+    expect(editor.state.selection.eq(before)).toBe(true);
+    editor.view.dispatch(
+      editor.state.tr.setNodeMarkup(at, undefined, { language: "y" }),
+    );
+    expect(verifyAnchor(OWNER, ref, editor.state.doc)).toEqual({
+      ok: false,
+      reason: "range-changed",
+    });
+    editor.destroy();
+  });
+
   it("keeps at most 16 recorded anchors per owner; implicit ones do not count", () => {
     const editor = editorWith("alpha\n");
     const first = issueAnchor(OWNER, editor.state);

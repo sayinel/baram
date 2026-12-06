@@ -34,6 +34,31 @@ export interface CodeBlockInfo {
   path: null | string;
 }
 
+/** §394 A refused `codeBlocks.setSource` rejects with this; its `code` says why (spec 0081 D9). */
+export interface CodeBlockRefusal extends Error {
+  code: CodeBlockRefusalCode;
+}
+
+/**
+ * §394 Why `codeBlocks.setSource` refused (spec 0081 D9). Branch on this, not on the message: an
+ * error with no `code` is not one of these refusals.
+ *
+ * - `"block-changed"` — the block changed after the click
+ * - `"block-expired"` — the block's token is unknown or has ended — its action is over, it was
+ *   used, the plugin unloaded, the plugin's 17th live token ended it, or it is another plugin's
+ * - `"not-editable"` — the block's editor cannot be edited
+ * - `"other-document"` — the block's note is not the active tab, or the note was loaded again
+ *   after the click
+ * - `"surface-blocked"` — the editor's document is not the active tab's content right now; the
+ *   message gives the reason `ctx.editor` gives for its own `surface-blocked`
+ */
+export type CodeBlockRefusalCode =
+  | "block-changed"
+  | "block-expired"
+  | "not-editable"
+  | "other-document"
+  | "surface-blocked";
+
 /**
  * §394 Draws one block: the fenced source in, HTML · SVG and CSS out — strings, never DOM, in both
  * tiers (spec 0073 D3). A trusted renderer runs on the app's thread: only an asynchronous one can be
@@ -60,6 +85,9 @@ export interface CodeBlocksAPI {
    * promise is pending, `ctx.prompts` may open — for at most 30 s; in the sandboxed tier that clock,
    * the one a command runs on, stops while a prompt is open and starts again from 30 s when it
    * closes.
+   *
+   * The action carries the clicked block: `block` names it for {@link CodeBlocksAPI.setSource} (see
+   * {@link RenderedAction.block} for when it ends) and `source` is its text at the click.
    */
   onAction(
     handler: (action: RenderedAction) => Promise<void> | void,
@@ -76,6 +104,21 @@ export interface CodeBlocksAPI {
    * language falls back to plain code blocks.
    */
   register(lang: string, render: CodeBlockRenderer): Disposable;
+  /**
+   * §394 spec 0081 — replace the text of the block `block` names ({@link RenderedAction.block}). Its
+   * language stays, and the write is one undo step. It works once, until its `block` ends (the
+   * action ends, the plugin unloads, or the plugin's 17th live `block` evicts it —
+   * {@link RenderedAction.block}), and only while the block's note is the active tab or the block
+   * is in the quick capture window.
+   *
+   * A refusal rejects with a {@link CodeBlockRefusal}. In the sandboxed tier `source` is capped at
+   * 65,536 UTF-16 code units; a longer `source`, a malformed `block`, more than four code block
+   * requests in flight at once, or a timeout rejects with a plain error that has no `code`.
+   *
+   * `await` it inside the handler: a call that reaches the app after the action has ended is
+   * `block-expired`.
+   */
+  setSource(block: string, source: string): Promise<void>;
 }
 
 export interface CommandRegisterOptions {
@@ -1035,6 +1078,15 @@ export interface RegistryIndex {
 export interface RenderedAction extends CodeBlockInfo {
   /** The clicked element's `data-action` value. */
   action: string;
+  /**
+   * §394 spec 0081 — opaque; names the clicked block for {@link CodeBlocksAPI.setSource}. It ends
+   * when this action does (every handler has settled, or the time limit has passed), when a
+   * `setSource` with it succeeds, or when the plugin unloads. A plugin holds at most 16 live
+   * `block` values: a 17th ends the oldest.
+   */
+  block: string;
+  /** The clicked block's text at the click. */
+  source: string;
 }
 
 /**
@@ -1470,6 +1522,15 @@ export const EDITOR_WRITE_CAPABILITIES: readonly PluginCapability[] = [
   "editor",
 ];
 
+/** Every `CodeBlockRefusalCode`, for the sandbox frame check and the docs. */
+export const CODE_BLOCK_REFUSAL_CODES: readonly CodeBlockRefusalCode[] = [
+  "block-changed",
+  "block-expired",
+  "not-editable",
+  "other-document",
+  "surface-blocked",
+];
+
 /** Every `EditorRefusalCode`, for the sandbox frame check and the docs. */
 export const EDITOR_REFUSAL_CODES: readonly EditorRefusalCode[] = [
   "budget",
@@ -1546,6 +1607,7 @@ export const CAPABILITY_DESCRIPTIONS: Record<PluginCapability, string> = {
   network: "네트워크 요청을 보낼 수 있습니다",
   storage: "플러그인 전용 저장소를 사용할 수 있습니다",
   viewer: "파일 형식별 커스텀 뷰어를 등록할 수 있습니다",
-  codeblocks: "선언한 언어의 코드 블록을 그릴 수 있습니다",
+  codeblocks:
+    "선언한 언어의 코드 블록을 그리고, 사용자가 누른 그 블록의 원문을 고칠 수 있습니다",
   filetree: "파일 트리에 아이콘 · 배지를 달고, 우클릭 메뉴에 항목을 더합니다",
 };

@@ -200,7 +200,11 @@ describe("startSandboxClient editor (§388)", () => {
       }),
       sourceBroker,
     );
-    host.send({ type: "activate", pluginId: "p" });
+    host.send({
+      codeBlockLangs: [{ drawnBy: null, lang: "x" }],
+      pluginId: "p",
+      type: "activate",
+    });
     await isReady;
     if (!ctx) throw new Error("activate did not run");
     return { ctx, host, requests };
@@ -243,6 +247,54 @@ describe("startSandboxClient editor (§388)", () => {
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toBe("e");
     expect(err).not.toHaveProperty("code");
+  });
+
+  /** §394 spec 0081 D9 · D10. What fails this: naming a refusal by its code alone —
+   *  `surface-blocked` is in both lists, so `setSource`'s would be an `EditorRefusal` — or a
+   *  `render_*` answer that keeps an editor code, or an editor answer that keeps a code block
+   *  one. */
+  it("names a code block refusal by the request it answers", async () => {
+    const { ctx, host, requests } = await boot();
+    const refused = async (call: () => Promise<void>, code: string) => {
+      const pending = call();
+      await flush();
+      host.send({
+        code,
+        error: "e",
+        ok: false,
+        requestId: requests[requests.length - 1].requestId,
+        type: "hostResponse",
+      });
+      return pending.then(
+        () => null,
+        (e: unknown) => e,
+      );
+    };
+    const setSource = () => ctx.codeBlocks.setSource(REF, "s");
+
+    expect(await refused(setSource, "block-changed")).toMatchObject({
+      code: "block-changed",
+      message: "e",
+      name: "CodeBlockRefusal",
+    });
+    expect(requests[0].request).toEqual({
+      block: REF,
+      kind: "render_set_source",
+      source: "s",
+    });
+    expect(await refused(setSource, "surface-blocked")).toMatchObject({
+      code: "surface-blocked",
+      name: "CodeBlockRefusal",
+    });
+    const editorCode = await refused(setSource, "ref-unknown");
+    expect(editorCode).toBeInstanceOf(Error);
+    expect(editorCode).not.toHaveProperty("code");
+    const renderCode = await refused(
+      () => ctx.editor.insertText("x"),
+      "block-changed",
+    );
+    expect(renderCode).toBeInstanceOf(Error);
+    expect(renderCode).not.toHaveProperty("code");
   });
 
   it("sends replace only when the plugin passed one", async () => {

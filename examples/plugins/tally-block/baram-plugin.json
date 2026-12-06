@@ -1,0 +1,29 @@
+{
+  "id": "baram-tally-block",
+  "name": "Tally Block",
+  "description": "Draws a tally code block of name: number lines with + and − buttons that rewrite the line — an example of ctx.codeBlocks.setSource",
+  "version": "1.0.0",
+  "author": "Baram",
+  "license": "Apache-2.0",
+  "main": "dist/index.mjs",
+  "engines": {
+    "baram": ">=0.8.2"
+  },
+  "trust": "sandboxed",
+  "capabilities": [
+    "codeblocks"
+  ],
+  "contributions": {
+    "codeBlocks": [
+      {
+        "lang": "tally"
+      }
+    ]
+  },
+  "icon": "±",
+  "keywords": [
+    "code block",
+    "counter",
+    "example"
+  ]
+}

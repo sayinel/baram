@@ -1,16 +1,14 @@
 // §394 spec 0073 D13 — the host's renders in flight to one sandbox, by id. A class of its own so
 // `SandboxSession` (already past 500 lines) only routes to it. Each render waits for its
 // `renderResult`; its source stays here until then, for `render_get_source` to stage. An answer
-// for an id not waiting — unknown, timed out, or after `dispose` — is dropped.
+// for an id not waiting — unknown, timed out, or after `dispose` — is dropped. The source of an
+// action whose frame went without it is held here too, under the action's id (`hold`, spec 0081
+// D10), until the session releases it.
 
 import type { CodeBlockInfo, RenderedContent } from "../types";
 import type { HostToSandbox, SandboxToHost } from "./protocol";
 
-import {
-  INLINE_SOURCE_MAX_FRAME_BYTES,
-  RENDER_TIMEOUT_MS,
-  utf8Bytes,
-} from "../rendered/limits";
+import { fitsInlineFrame, RENDER_TIMEOUT_MS } from "../rendered/limits";
 
 interface Waiting {
   reject: (error: Error) => void;
@@ -20,18 +18,29 @@ interface Waiting {
 }
 
 export class SandboxRenderCalls {
+  /** Actions' sources, by the action's id (`hold`). */
+  private readonly held = new Map<string, string>();
   private seq = 0;
   private readonly waiting = new Map<string, Waiting>();
 
   constructor(private readonly send: (frame: HostToSandbox) => void) {}
 
-  /** Reject everything still waiting — the session is going away. */
+  /** Reject everything still waiting and forget every held source — the session is going away. */
   dispose(): void {
     for (const entry of this.waiting.values()) {
       clearTimeout(entry.timer);
       entry.reject(new Error("Sandbox session disposed"));
     }
     this.waiting.clear();
+    this.held.clear();
+  }
+
+  /** Keep `source` for action `id`: `source(id)` answers it until the returned release runs. */
+  hold(id: string, source: string): () => void {
+    this.held.set(id, source);
+    return () => {
+      this.held.delete(id);
+    };
   }
 
   /** The answer for one render, or nothing when no render of that id is waiting. */
@@ -51,15 +60,18 @@ export class SandboxRenderCalls {
     );
   }
 
-  /** The source of render `id` while it waits — what `render_get_source` stages. */
+  /**
+   * The source of render `id` while it waits, else of action `id` while it is held — what
+   * `render_get_source` stages.
+   */
   source(id: string): string | undefined {
-    return this.waiting.get(id)?.source;
+    return this.waiting.get(id)?.source ?? this.held.get(id);
   }
 
   /**
-   * Send one render. The source rides the frame while the serialized frame — `JSON.stringify`,
-   * UTF-8 — fits `INLINE_SOURCE_MAX_FRAME_BYTES`; otherwise the frame goes without it and the
-   * sandbox pulls it. Times out after `RENDER_TIMEOUT_MS`, which also forgets the source.
+   * Send one render. The source rides the frame while the serialized frame fits
+   * (`fitsInlineFrame`); otherwise the frame goes without it and the sandbox pulls it. Times out
+   * after `RENDER_TIMEOUT_MS`, which also forgets the source.
    */
   start(
     lang: string,
@@ -85,7 +97,7 @@ export class SandboxRenderCalls {
         type: "renderCodeBlock",
       };
       this.send(
-        utf8Bytes(JSON.stringify(inline)) <= INLINE_SOURCE_MAX_FRAME_BYTES
+        fitsInlineFrame(inline)
           ? inline
           : { id, info, lang, type: "renderCodeBlock" },
       );

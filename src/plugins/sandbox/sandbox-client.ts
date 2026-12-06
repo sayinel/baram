@@ -25,7 +25,11 @@ import type { SandboxTransport } from "./transport";
 
 import { logger } from "../../utils/logger";
 import { promptFrameProblem } from "../prompt-shape";
-import { assertSerializable, isEditorRefusalCode } from "./protocol";
+import {
+  assertSerializable,
+  isCodeBlockRefusalCode,
+  isEditorRefusalCode,
+} from "./protocol";
 import { createSandboxCodeBlocks } from "./sandbox-code-blocks";
 import { createSandboxEditorAPI } from "./sandbox-editor-client";
 import { createSandboxIndexAPI } from "./sandbox-index";
@@ -63,6 +67,8 @@ export function startSandboxClient(
   const hostPending = new Map<
     string,
     {
+      /** The request's kind: which refusal list its failure's `code` is judged by (`refusalFrom`). */
+      kind: SandboxHostRequest["kind"];
       onToken?: (token: string) => void;
       reject: (e: Error) => void;
       resolve: (v: unknown) => void;
@@ -89,6 +95,7 @@ export function startSandboxClient(
           );
         }, HOST_REQUEST_CLIENT_TIMEOUT_MS);
       hostPending.set(requestId, {
+        kind: request.kind,
         onToken,
         reject,
         resolve,
@@ -450,7 +457,7 @@ export function startSandboxClient(
         clearTimeout(p.timer);
         hostPending.delete(m.requestId);
         if (m.ok) p.resolve(m.value);
-        else p.reject(refusalFrom(m));
+        else p.reject(refusalFrom(m, p.kind));
         break;
       }
       case "hostStreamToken": {
@@ -474,13 +481,23 @@ export function startSandboxClient(
 }
 
 /**
- * §388 spec 0067 §10 — the error a failed `hostResponse` rejects with. A code from the
- * published list is kept as the plugin's `EditorRefusal`; any other code is dropped, because
- * the list is the contract plugins branch on.
+ * §388 spec 0067 §10 · §394 spec 0081 D9 — the error a failed `hostResponse` rejects with. Two
+ * published lists, chosen by the request `kind` the answer is for: a `render_*` request keeps a
+ * code block refusal code as the plugin's `CodeBlockRefusal`, any other keeps an editor refusal
+ * code as its `EditorRefusal`. A code outside the chosen list is dropped, because the lists are
+ * the contract plugins branch on — and `surface-blocked`, in both, is named by the request, so
+ * `setSource`'s refusal is a `CodeBlockRefusal` as in the trusted tier.
  */
-function refusalFrom(m: { code?: string; error: string }): Error {
+function refusalFrom(
+  m: { code?: string; error: string },
+  kind: SandboxHostRequest["kind"],
+): Error {
   const err = new Error(m.error);
-  if (isEditorRefusalCode(m.code)) {
+  if (kind.startsWith("render_")) {
+    if (isCodeBlockRefusalCode(m.code)) {
+      Object.assign(err, { code: m.code, name: "CodeBlockRefusal" });
+    }
+  } else if (isEditorRefusalCode(m.code)) {
     Object.assign(err, { code: m.code, name: "EditorRefusal" });
   }
   return err;

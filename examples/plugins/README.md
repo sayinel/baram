@@ -27,6 +27,7 @@ examples/plugins/
   word-count/           # the canonical sandboxed plugin, published by Baram
   link-count/           # the reference reader of ctx.index (§393), sandboxed — NOT published
   backlinks-block/      # the reference code block renderer (§394), sandboxed — NOT published
+  tally-block/          # the reference of writing back from a click (§394), sandboxed — NOT published
   tree-badges/          # the reference file tree decorator (§395), sandboxed — NOT published
   community-template/   # ← START HERE to publish your own plugin (see below)
   bullet-threading/     # full-trust editor-contribution example, published by Baram
@@ -82,6 +83,16 @@ one row per linking line, the linking note as a `data-note` link and the line's 
 when it comes into view). Its list sits in a box of its own with `overflow-x: auto`, because
 Baram clips a rendered block's output at the block's width. It is not published — read it for the
 pattern, and copy `community-template/` to publish your own.
+
+`tally-block/` is the example for **writing back from a click** (§394, `ctx.codeBlocks.setSource`): a
+sandboxed plugin that draws a `tally` code block of `name: number` lines with a minus and a plus button
+on each, and a click rewrites that one line's number and leaves every other byte of the block alone. It
+asks for the `codeblocks` capability alone — `setSource` needs nothing more. The handler passes the
+action's `block` and the new text to `await ctx.codeBlocks.setSource(...)`, so the write has landed (or
+been refused) before the handler returns. A refusal carries a `code` (`CodeBlockRefusal`); on one the
+plugin only calls `ctx.codeBlocks.invalidate`, so the stale block draws again, and tells the user
+nothing. A failure without a `code` is thrown on, so it reaches the plugin's log. It is not published —
+read it for the pattern, and copy `community-template/` to publish your own.
 
 `tree-badges/` is the example for **file tree decorations** (§395): a sandboxed plugin that puts the
 number of open tasks on the notes `ctx.index.tasks()` returns as a blue badge (`9+` above nine), counted
