@@ -43,8 +43,8 @@ export function collectBlockSpans(convert: () => PmNode): {
 
 /**
  * `nodes[from..]` 이 mdast 노드 `first` 부터 `last` 까지에서 왔다고 적는다. 둘 중 하나라도
- * 위치가 없으면(파서가 아니라 변환 단계가 지어낸 노드) 적지 않는다 — 구간이 없는 노드는
- * 줄 매퍼가 후보로 삼지 않는다.
+ * 위치가 없으면(파서가 아니라 변환 단계가 지어낸 노드) 적지 않는다 — 구간이 없는 노드를 줄
+ * 매퍼가 어떻게 다루는지는 `cursor-line-mapper.ts` 의 `pickBySpan` 에 있다.
  */
 export function recordBlockSpans(
   nodes: readonly PmNode[],

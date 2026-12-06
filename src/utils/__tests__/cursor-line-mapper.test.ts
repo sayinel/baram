@@ -17,7 +17,10 @@ import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { createBaramExtensions } from "../../extensions";
-import { markdownToProsemirror } from "../../pipeline/md-to-pm";
+import {
+  markdownToProsemirror,
+  markdownToProsemirrorWithSpans,
+} from "../../pipeline/md-to-pm";
 import { mdLineToPmPos } from "../editor/cursor-line-mapper";
 
 const editor = new Editor({ extensions: createBaramExtensions(), content: "" });
@@ -393,9 +396,12 @@ describe("mdLineToPmPos — 블록이 차지하는 줄은 파서가 정한다", 
   });
 
   // 정의 줄 `[r]: …` 에는 PM 노드가 없다 — 그 줄이 남아 embed 의 줄이 되면 embed 줄이 밀린다.
+  // 정의 줄 자체는 블록 사이의 줄이라 **뒤** 블록(여기서는 embed)에 내린다. 태스크·백링크는
+  // 정의 줄을 가리키지 않으므로 그대로 둔다.
   it("참조 정의 뒤의 embed 줄이 그 embed 에 내린다", () => {
     const { afterLine, embedLine, md } = probe("[a][r]\n\n[r]: https://x.y");
     expect(landsOnEmbed(md, embedLine)).toBe(true);
+    expect(landsOnEmbed(md, embedLine - 2)).toBe(true); // 정의 줄
     expect(landedIn(md, 3)).toBe("a");
     expect(landedIn(md, afterLine)).toBe("after");
   });
@@ -425,8 +431,8 @@ describe("mdLineToPmPos — 블록이 차지하는 줄은 파서가 정한다", 
     expect(landedIn(md, 11)).toBe("after");
   });
 
-  // 구간이 없는 자식(변환기가 지어낸 문단)이 있는 단계는 구간으로 고르지 않는다 — 고르면
-  // 그 자식의 줄이 구간이 있는 이웃에게 간다.
+  // 구간이 없는 자식(변환기가 지어낸 문단)은 이웃 구간 사이의 줄을 갖는다 — 그 줄을 구간이
+  // 있는 이웃에게 주면 안 된다.
   it("콜아웃 머리 줄에 이어 쓴 본문과 토글의 요약이 자기 줄에 내린다", () => {
     const callout = "> [!note] T\n> body\n>\n> more\n";
     expect(landedIn(callout, 2)).toBe("body");
@@ -436,15 +442,88 @@ describe("mdLineToPmPos — 블록이 차지하는 줄은 파서가 정한다", 
     expect(landedIn(toggle, 4)).toBe("body");
   });
 
-  // 점진 로딩이 첫 덩어리만 올린 문서 — 새로 변환한 문서와 자식 수가 달라 옛 걸음으로 간다.
-  it("에디터 문서가 마크다운의 앞부분만 들고 있어도 그 안의 줄에 내린다", () => {
+  /** `doc` 위에서 착지한 곳 — embed 면 `embed:블록ID`, 아니면 커서가 앉은 블록의 텍스트. */
+  function landedAt(d: PmNode, md: string, line: number): string {
+    const pos = Math.min(
+      Math.max(mdLineToPmPos(d, md, line), 0),
+      d.content.size,
+    );
+    const sel = TextSelection.near(d.resolve(pos));
+    if (sel instanceof NodeSelection && sel.node.type.name === "blockEmbed") {
+      return `embed:${String(sel.node.attrs.blockId)}`;
+    }
+    return `text:${sel.$from.parent.textContent}`;
+  }
+
+  const E1 = "{{embed ((A#^b1))}}";
+  const E2 = "{{embed ((A#^b2))}}";
+
+  // 흔한 콜아웃 모양 — 본문이 머리 다음 `>` 줄에 바로 오면 remark 가 둘을 한 문단으로 읽고,
+  // 콜아웃 변환기는 본문 문단을 위치 없이 지어낸다. 그 문단이 콜아웃 안의 구간을 막으면 안 된다.
+  it("본문이 머리 다음 줄에 오는 콜아웃 — 펜스 뒤의 embed 줄이 그 embed 에 내린다", () => {
+    const md = `text\n\n> [!note] T\n> body\n>\n> \`\`\`\n> x\n> \`\`\`\n>\n> ${E1}\n>\n> ${E2}\n>\n> tail\n\nafter\n`;
+    const d = doc(md);
+    expect(landedAt(d, md, 4)).toBe("text:body");
+    expect(landedAt(d, md, 8)).toBe("text:x"); // 닫는 펜스
+    expect(landedAt(d, md, 10)).toBe("embed:b1");
+    expect(landedAt(d, md, 12)).toBe("embed:b2");
+    expect(landedAt(d, md, 14)).toBe("text:tail");
+    expect(landedAt(d, md, 16)).toBe("text:after");
+  });
+
+  it("본문이 머리 다음 줄에 오는 콜아웃 — 펜스 뒤의 `[[link]]` 문단 줄이 그 문단에 내린다", () => {
+    const md =
+      "text\n\n> [!note] T\n> body\n>\n> ```\n> x\n> ```\n>\n> [[y]]\n>\n> tail\n";
+    const d = doc(md);
+    const pos = mdLineToPmPos(d, md, 10);
+    expect(d.resolve(pos).parent.firstChild?.type.name).toBe("wikilink");
+    expect(landedAt(d, md, 12)).toBe("text:tail");
+  });
+
+  // 토글은 늘 요약(여는 html 에서 지어낸 문단)을 첫 자식으로 가진다.
+  it("토글 — 펜스 뒤의 embed 줄이 그 embed 에 내린다", () => {
+    const md = `text\n\n<details>\n<summary>T</summary>\n\n\`\`\`\nx\n\`\`\`\n\n${E1}\n\n${E2}\n\ntail\n\n</details>\n\nafter\n`;
+    const d = doc(md);
+    expect(landedAt(d, md, 4)).toBe("text:T");
+    expect(landedAt(d, md, 8)).toBe("text:x"); // 닫는 펜스
+    expect(landedAt(d, md, 10)).toBe("embed:b1");
+    expect(landedAt(d, md, 12)).toBe("embed:b2");
+    expect(landedAt(d, md, 14)).toBe("text:tail");
+    expect(landedAt(d, md, 16)).toBe("text:tail"); // `</details>` 는 토글의 줄이다
+    expect(landedAt(d, md, 18)).toBe("text:after");
+  });
+
+  // 같은 탭 점프가 점진 로딩이 덩어리를 붙이는 도중에 오면, 에디터 문서의 최상위 자식은 새로
+  // 변환한 문서의 앞부분과 같다. 그 앞부분에서는 구간으로 고른다.
+  it("앞부분만 올라온 문서 — 올라온 embed 줄이 그 embed 에 내린다", () => {
+    const paras = Array.from({ length: 100 }, (_, k) => `p${k}`).join("\n\n");
+    const md = `\`\`\`js\nx\n\`\`\`\n\n${E1}\n\n${E2}\n\n${paras}\n`;
+    const full = doc(md);
+    let loaded = 0;
+    for (let i = 0; i < 5; i++) loaded += full.child(i).nodeSize;
+    const live = full.copy(full.content.cut(0, loaded)); // code, b1, b2, p0, p1
+    expect(landedAt(live, md, 3)).toBe("text:x"); // 닫는 펜스
+    expect(landedAt(live, md, 5)).toBe("embed:b1");
+    expect(landedAt(live, md, 7)).toBe("embed:b2");
+    expect(landedAt(live, md, 9)).toBe("text:p0");
+  });
+
+  // 블록 수가 줄었다고 앞부분이 올라온 것은 아니다 — 저장하지 않은 편집이 앞 블록을 지웠으면
+  // 번호가 하나씩 어긋나므로 옛 걸음으로 간다.
+  it("앞 블록을 지운 편집을 든 문서 — 남은 블록의 줄이 그 블록에 내린다", () => {
+    const md = "a\n\nb\n\nc\n";
+    const live = doc("b\n\nc\n");
+    expect(landedAt(live, md, 3)).toBe("text:b");
+    expect(landedAt(live, md, 5)).toBe("text:c");
+  });
+
+  // 새 문서의 번호로 고르기만 하면 `live` 에 없는 자식을 찾는다.
+  it("앞부분만 올라온 문서 — 아직 올라오지 않은 줄은 올라온 마지막 블록에 내린다", () => {
     const md = "# A\n\npara one\n\npara two\n";
     const live = doc("# A\n\npara one\n");
     const landed = (line: number) =>
       live.resolve(mdLineToPmPos(live, md, line)).parent.textContent;
     expect(landed(3)).toBe("para one");
-    // 아직 올라오지 않은 블록의 줄 — 올라온 마지막 블록에 내린다(새 문서의 번호로 고르면
-    // `live` 에 없는 자식을 찾는다).
     expect(landed(5)).toBe("para one");
   });
 
@@ -458,5 +537,17 @@ describe("mdLineToPmPos — 블록이 차지하는 줄은 파서가 정한다", 
     expect(d.resolve(73).parent.firstChild?.type.name).toBe("wikilink");
     expect(landedIn(A11Y_CHIP, 72)).toBe("hello");
     expect(landedIn(A11Y_CHIP, 78)).toBe("world");
+  });
+});
+
+describe("markdownToProsemirrorWithSpans", () => {
+  // 블록 워커는 한 반복의 구간을 다음 반복의 머리에서 적으므로, 마지막 블록의 구간은 루프 뒤의
+  // 기록만이 적는다. 줄 매퍼는 마지막 블록이 구간을 잃어도 대개 같은 곳에 내려 이것을 가린다.
+  it("마지막 블록도 자기 구간을 받는다", () => {
+    const { doc: d, spans } = markdownToProsemirrorWithSpans(
+      "a\n\nb\n",
+      editor.schema,
+    );
+    expect(spans.get(d.child(1))).toEqual({ end: 4, start: 3 });
   });
 });
