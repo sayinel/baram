@@ -517,6 +517,25 @@ describe("mdLineToPmPos — 블록이 차지하는 줄은 파서가 정한다", 
     expect(landedAt(live, md, 5)).toBe("text:c");
   });
 
+  // 같은 탭 점프의 `content` 는 자동 저장이 마친 뒤의 글이라, 그 사이 끝에 친 문단은 에디터
+  // 문서에만 있다. 새 문서의 자식이 에디터 문서의 앞 자식들과 같으면 그 앞부분에서 구간으로 고른다.
+  const APPENDED = `text\n\n\`\`\`\nx\n\`\`\`\n\n${E1}\n\n${E2}\n\nafter\n`;
+  const appendedLive = () => doc(`${APPENDED}\nnew para typed\n`);
+
+  it("끝에 문단을 친 편집을 든 문서 — embed 줄이 그 embed 에 내린다", () => {
+    const live = appendedLive();
+    expect(landedAt(live, APPENDED, 5)).toBe("text:x"); // 닫는 펜스
+    expect(landedAt(live, APPENDED, 7)).toBe("embed:b1");
+    expect(landedAt(live, APPENDED, 9)).toBe("embed:b2");
+    expect(landedAt(live, APPENDED, 11)).toBe("text:after");
+  });
+
+  it("끝에 문단을 친 편집을 든 문서 — `content` 의 마지막 블록 뒤 줄은 옛 걸음대로 내린다", () => {
+    const live = appendedLive();
+    expect(landedAt(live, APPENDED, 12)).toBe("text:new para typed");
+    expect(landedAt(live, APPENDED, 99)).toBe("text:new para typed");
+  });
+
   // 새 문서의 번호로 고르기만 하면 `live` 에 없는 자식을 찾는다.
   it("앞부분만 올라온 문서 — 아직 올라오지 않은 줄은 올라온 마지막 블록에 내린다", () => {
     const md = "# A\n\npara one\n\npara two\n";

@@ -31,14 +31,15 @@ import {
  * atom 은 전부 같은 수만큼 밀렸다.
  *
  * 돌려주는 위치는 `doc` 의 것이다. `doc` 은 새로 변환한 문서와 다를 수 있고, 그래서 구간은 두
- * 노드의 모양이 맞는 단계에서만 쓴다(`descendBySpans`). 다른 경우는 둘이다:
- * - 저장하지 않은 편집이 블록을 더하거나 뺐다. 그 편집을 품은 단계부터 옛 걸음이고, 최상위에서
- *   블록 수가 바뀌었으면 문서 전체가 옛 걸음이다.
- * - 같은 탭 점프(`takeSameTabScroll`)가 점진 로딩이 최상위 블록 덩어리를 붙이는 도중에 왔다.
- *   덩어리로 나뉘는 것은 최상위 블록이 `FIRST_CHUNK_BLOCKS`(80)개를 넘는 노트뿐이고, 탭을
- *   여는 콜드 로드는 마지막 덩어리 뒤에 부른다(`load-tab-content.ts` 의 `finishLoad`). 이때
- *   `doc` 의 최상위 자식은 새 문서의 앞부분과 같아서 그 앞부분으로 고른다(`loadedPart`). 아직
- *   붙지 않은 블록의 줄은 붙은 마지막 블록에 내린다.
+ * 노드의 모양이 맞는 단계에서만 쓴다 — 어디서 옛 걸음으로 가는지는 `descendBySpans` 에 있다.
+ * 다른 것을 확인한 경로는 같은 탭 점프(`takeSameTabScroll`)다:
+ * - 그 `content` 는 `openFiles` 의 글이다(`use-editor-effects.ts`). 자동 저장은 쓰기를 마친
+ *   뒤에야 그 글을 바꾸므로(`use-auto-save.ts`) 그 전까지 `doc` 은 그 글에 없는 편집을 들 수
+ *   있다.
+ * - 점진 로딩이 최상위 블록 덩어리를 붙이는 도중일 수 있다. 덩어리로 나뉘는 것은 최상위 블록이
+ *   `FIRST_CHUNK_BLOCKS`(80)개를 넘는 노트뿐이고, 탭을 여는 콜드 로드는 마지막 덩어리 뒤에
+ *   부른다(`load-tab-content.ts` 의 `finishLoad`).
+ * 최상위 블록 수가 다르면 `topLevelPair` 가 한쪽이 다른 쪽의 앞부분인지 본다.
  *
  * 표만은 행에서 멈춘다. 마크다운의 한 줄은 셀이 아니라 **행** 하나이므로, 셀까지 내려가는
  * 것은 없는 정보를 지어내는 일이다.
@@ -59,9 +60,10 @@ export function mdLineToPmPos(
   }
 
   const fresh = markdownToProsemirrorWithSpans(content, doc.type.schema);
+  const pair = topLevelPair(doc, fresh.doc, fresh.spans, targetOffset);
   return descendBySpans(
-    doc,
-    loadedPart(doc, fresh.doc),
+    pair.live,
+    pair.fresh,
     fresh.spans,
     0,
     content,
@@ -75,12 +77,18 @@ export function mdLineToPmPos(
  * `live` 와 `fresh`(같은 마크다운을 새로 변환한 노드)를 나란히 놓고, `fresh` 자식의 구간으로
  * `target` 을 품은 자식을 골라(`pickBySpan`) `live` 의 같은 번호 자식으로 내려간다.
  *
- * 그 단계부터 옛 걸음(`descendToOffset`)으로 가는 경우는 셋이다:
- * - `live` 의 타입이나 자식 수가 `fresh` 와 다르다 — 저장하지 않은 편집(`mdLineToPmPos` 참조).
- * - 표의 행과 정의 목록의 용어·설명 — 자식에 구간이 없다(`pickBySpan` 참조).
- * - 빈 문단 하나뿐인 단계 — 옛 걸음도 그 문단을 고르므로 결과가 같다.
- * 고른 자식이 컨테이너면 그 타입은 다음 단계가 본다. 잎이나 텍스트블록이면 보지 않는다 —
- * 어느 쪽이든 `live` 안의 유효한 위치다.
+ * 옛 걸음(`descendToOffset`)으로 가는 경우와 그 범위:
+ * - 최상위 블록 수가 다르고 `topLevelPair` 가 짝을 맞추지 못했다 — 문서 전체. 짧은 쪽의
+ *   자식이 긴 쪽의 앞 자식들과 `eq` 가 아닐 때(끝이 아닌 자리에 블록을 더하거나 뺀 편집,
+ *   블록 수를 바꾸면서 앞 블록도 고친 편집), 그리고 `doc` 끝에 블록이 더해졌는데 줄이
+ *   `content` 의 마지막 블록 뒤일 때다.
+ * - 아래 단계에서 `live` 의 타입이나 자식 수가 `fresh` 와 다르다 — 그 노드의 구간 안. 컨테이너
+ *   안에서 블록을 더하거나 뺀 편집, 컨테이너 타입을 바꾼 편집(글머리 목록 → 번호 목록)이다.
+ *   최상위에서 블록 수가 같으면 최상위는 구간으로 고르고, 바뀐 컨테이너에 들어가서야 옛 걸음이다.
+ * - `pickBySpan` 이 `null` 을 준다 — 그 노드의 구간 안. 표의 행, 정의 목록의 용어·설명, 그리고
+ *   옛 걸음도 같은 자리를 고르는 단계(`pickBySpan` 참조).
+ * 고른 자식이 잎이나 텍스트블록이면 그 타입은 보지 않는다 — 문단이 제목으로 바뀐 편집처럼
+ * 타입이 달라도 `live` 안의 유효한 위치다. 컨테이너면 그 타입은 다음 단계가 본다.
  *
  * 옛 걸음은 블록의 구간을 PM 텍스트로 재므로 위에 적은 결함을 그대로 가진다 — 다만
  * `region`(이 노드의 구간) 안에 갇혀서, 이 노드의 줄이 이 노드 밖의 블록으로 새지 않는다.
@@ -150,16 +158,20 @@ function descendBySpans(
  * 구간이 없는 자식은 둘로 나뉜다:
  * - 빈 텍스트블록은 줄을 갖지 않는다(`isSpanlessBlank`). 예: `enrichWithEmptyParagraphs` 가
  *   블록 사이의 남는 빈 줄을 지키려고 넣는 빈 문단 — 그 빈 줄은 위 규칙대로 뒤 블록에 간다.
- * - 내용이 있는 자식은 앞 형제의 구간 끝(없으면 `region` 의 시작)부터 다음 형제의 구간이
- *   시작하는 줄 전까지(없으면 `region` 의 끝까지)를 갖는다. 2026-12-06 에 `src/pipeline` 의
- *   PM 노드를 만드는 자리와 위치 없는 mdast 노드를 짓는 자리를 훑어 찾은 것은 둘이고, 둘 다
- *   그 단계의 첫 자식이다: 콜아웃의 본문 문단(본문이 머리 다음 `>` 줄에 바로 오면 remark 가 둘을 한
- *   문단으로 읽고, 콜아웃 변환기가 본문을 위치 없는 mdast 문단으로 지어 넘긴다 — 콜아웃의 흔한
- *   모양이다)과 토글의 요약(`tryConvertToggle` 이 여는 html 에서 직접 만든다).
+ * - 내용이 있는 자식 뒤에 줄을 가진 형제가 구간을 갖고 오면, 그 자식은 앞 형제의 구간
+ *   끝(없으면 `region` 의 시작)부터 그 형제의 구간이 시작하는 줄 전까지를 갖는다.
+ *   2026-12-06 에 `src/pipeline` 의 PM 노드를 만드는 자리와 위치 없는 mdast 노드를 짓는 자리를
+ *   훑어 찾은 이런 자식은 둘이고, 둘 다 그 단계의 첫 자식이다: 콜아웃의 본문 문단(본문이 머리
+ *   다음 `>` 줄에 바로 오면 remark 가 둘을 한 문단으로 읽고, 콜아웃 변환기가 본문을 위치 없는
+ *   mdast 문단으로 지어 넘긴다 — 콜아웃의 흔한 모양이다)과 토글의 요약(`tryConvertToggle` 이
+ *   여는 html 에서 직접 만든다).
  *
- * `null` 을 주는 경우는 둘이다(호출자가 이 단계부터 옛 걸음으로 내려간다):
+ * `null` 을 주는 경우는 셋이다(호출자가 이 단계부터 옛 걸음으로 내려간다):
  * - 내용 있는 구간 없는 자식 뒤에 줄을 가진 형제가 또 구간 없이 온다 — 둘 사이의 경계를 모른다.
  *   위 훑기에서 이런 단계는 표(행)와 정의 목록(용어·설명)이고, 둘 다 자식에 구간이 하나도 없다.
+ * - 내용 있는 구간 없는 자식 뒤에 줄을 가진 형제가 없다. 위 훑기의 두 자식은 첫 자식이라 이때
+ *   그 단계에서 줄을 가진 자식은 그것 하나다 — 본문만 있는 콜아웃, 몸이 빈 토글. 옛 걸음의 마지막
+ *   자식 규칙이 같은 자식을 같은 `region` 시작에서 재므로 결과가 같다.
  * - 자식이 전부 구간 없는 빈 텍스트블록이다 — 빈 목록 항목·빈 콜아웃·빈 각주 정의·빈 문서가
  *   넣는 빈 문단 하나. 옛 걸음도 그 문단을 고른다.
  */
@@ -190,10 +202,8 @@ function pickBySpan(
     ) {
       next++;
     }
-    if (next === parent.childCount) {
-      return { index: i, span: { end: region.end, start: prevEnd } };
-    }
-    const nextSpan = spans.get(parent.child(next));
+    const nextSpan =
+      next < parent.childCount ? spans.get(parent.child(next)) : undefined;
     if (nextSpan === undefined) return null;
     // 컨테이너 안 블록의 구간은 줄 머리(`> `, 목록 들여쓰기) 뒤에서 시작한다 — 그 줄의 머리도
     // 다음 형제의 것이다.
@@ -216,22 +226,40 @@ function isSpanlessBlank(
 }
 
 /**
- * `live` 와 나란히 걸을 `fresh` 의 부분.
+ * 최상위에서 나란히 걸을 짝. 블록 수가 같으면 그대로 돌려준다.
  *
- * 점진 로딩이 최상위 블록 덩어리를 붙이는 도중이면 `live` 의 최상위 자식은 `fresh` 의 앞
- * 자식들과 같다. `eq` 로 그것을 확인하면 `fresh` 를 그만큼 잘라 돌려준다 — 통째로 남는
- * 자식은 `Fragment.cut` 이 같은 노드 객체로 옮기므로 구간을 그대로 읽는다. 아니면 `fresh`
- * 그대로다.
+ * 수가 다르면 짧은 쪽의 자식이 긴 쪽의 앞 자식들과 `eq` 인지 보고, 그러면 긴 쪽을 짧은 쪽의
+ * 길이로 잘라 수를 맞춘다. 통째로 남는 자식은 `Fragment.cut` 이 같은 노드 객체로 옮기므로
+ * 구간을 그대로 읽고, 잘린 `live` 의 위치는 `live` 의 위치와 같다.
+ * - `live` 가 짧다: 점진 로딩이 덩어리를 붙이는 도중이거나, 끝 블록을 지운 편집이다. `live` 에
+ *   없는 블록의 줄은 맞춘 앞부분의 구간 있는 마지막 블록에 내린다(`pickBySpan` 의 "모든 구간 뒤").
+ * - `fresh` 가 짧다: `doc` 끝에 블록을 더한 편집이다. 줄이 `content` 의 마지막 블록 뒤(끝의 빈
+ *   줄, 범위 밖 줄 번호)면 자르지 않고 문서 전체를 옛 걸음으로 걷는다 — 고치기 전과 같은 결과다.
+ *   끝에 문단 하나를 더한 문서에서는 그 문단에 내린다(시험이 고정한다).
+ * `eq` 가 아니면 그대로 돌려주고, 모양이 달라 최상위부터 옛 걸음이다.
  */
-function loadedPart(live: PMNode, fresh: PMNode): PMNode {
-  if (live.childCount >= fresh.childCount) return fresh;
+function topLevelPair(
+  live: PMNode,
+  fresh: PMNode,
+  spans: WeakMap<PMNode, BlockSpan>,
+  target: number,
+): { fresh: PMNode; live: PMNode } {
+  const count = Math.min(live.childCount, fresh.childCount);
+  if (live.childCount === fresh.childCount) return { fresh, live };
   let size = 0;
-  for (let i = 0; i < live.childCount; i++) {
-    const child = fresh.child(i);
-    if (!live.child(i).eq(child)) return fresh;
-    size += child.nodeSize;
+  for (let i = 0; i < count; i++) {
+    if (!live.child(i).eq(fresh.child(i))) return { fresh, live };
+    size += fresh.child(i).nodeSize;
   }
-  return fresh.copy(fresh.content.cut(0, size));
+  const cut = (node: PMNode) => node.copy(node.content.cut(0, size));
+  if (live.childCount > count) {
+    let lastEnd = -1;
+    fresh.forEach((child) => {
+      lastEnd = spans.get(child)?.end ?? lastEnd;
+    });
+    return target > lastEnd ? { fresh, live } : { fresh, live: cut(live) };
+  }
+  return { fresh: cut(fresh), live };
 }
 
 /**
