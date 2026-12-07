@@ -1122,19 +1122,31 @@ const HOST_PLUGIN_COMMANDS: &[&str] = &[
     "core:path:normalize",
     "core:path:resolve",
     "core:path:resolve_directory",
+    // tauri 2.13 `core:path:default`: `<directory of the running executable>/<name>`, with
+    // `.exe` added on Windows. It returns a path string; it reads nothing and runs nothing.
+    "core:path:resolve_external_bin",
     "core:resources:close",
+    // Every `core:tray:` entry from here to `core:tray:show_menu` has no handler in this app:
+    // tauri registers its tray plugin in `register_core_plugins` (`app.rs`) only with the
+    // `tray-icon` cargo feature, and `Cargo.toml` does not turn it on. Check with
+    // `cargo tree -e features -i tauri`. tauri 2.13 added `set_icon_templated`,
+    // `set_native_icon`, `set_show_menu_on_right_click` and `show_menu`.
     "core:tray:get_by_id",
     "core:tray:new",
     "core:tray:remove_by_id",
     "core:tray:set_icon",
     "core:tray:set_icon_as_template",
+    "core:tray:set_icon_templated",
     "core:tray:set_icon_with_as_template",
     "core:tray:set_menu",
+    "core:tray:set_native_icon",
     "core:tray:set_show_menu_on_left_click",
+    "core:tray:set_show_menu_on_right_click",
     "core:tray:set_temp_dir_path",
     "core:tray:set_title",
     "core:tray:set_tooltip",
     "core:tray:set_visible",
+    "core:tray:show_menu",
     "core:webview:create_webview_window",
     "core:webview:get_all_webviews",
     "core:webview:internal_toggle_devtools",
