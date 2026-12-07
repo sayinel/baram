@@ -26,7 +26,8 @@ pub enum FsError {
     ReadError(#[from] std::io::Error),
     /// §387 A directory could not be listed. Unlike `ReadError`, this says WHICH one: a
     /// walk over a vault fails as a whole on the first folder it cannot read, and with
-    /// only an `io::Error` in hand the caller cannot tell the user where.
+    /// only an `io::Error` in hand the caller cannot tell the user where. A folder that is
+    /// gone by the time the walk reads it is not one of them (`gone_is_empty`, issue 824).
     ///
     /// ‼️ The Display embeds an absolute path. The direct callers of the two walkers in
     /// `src-tauri/src` other than `cli` — `tag`, `task` and `index::extractor` — flatten
@@ -87,7 +88,10 @@ pub async fn collect_all_files(root: &Path, files: &mut Vec<PathBuf>) -> Result<
         };
         if metadata.is_dir() {
             if !SKIP_DIRS.contains(&name.as_str()) {
-                Box::pin(collect_all_files(&entry.path(), files)).await?;
+                let dir = entry.path();
+                #[cfg(test)]
+                before_entering(&dir);
+                gone_is_empty(Box::pin(collect_all_files(&dir, files)).await)?;
             }
         } else if metadata.is_file() {
             files.push(entry.path());
@@ -118,13 +122,57 @@ pub async fn collect_md_files(root: &Path, files: &mut Vec<PathBuf>) -> Result<(
 
         if metadata.is_dir() {
             if !SKIP_DIRS.contains(&name.as_str()) {
-                Box::pin(collect_md_files(&entry.path(), files)).await?;
+                let dir = entry.path();
+                #[cfg(test)]
+                before_entering(&dir);
+                gone_is_empty(Box::pin(collect_md_files(&dir, files)).await)?;
             }
         } else if metadata.is_file() && is_note_name(&name) {
             files.push(entry.path());
         }
     }
     Ok(())
+}
+
+/// issue 824: what walking into a directory its parent just listed gave, with a directory that
+/// is gone by the time it is read — removed (`NotFound`), or a file put in its place
+/// (`NotADirectory`) — walked as an empty one. A `git checkout` deletes folders while a rebuild
+/// walks them (§393), and failing the whole walk for one left the index on its old state. A walk
+/// whose root is gone, and a folder that cannot be read for another reason (§387, a permission),
+/// still fail. Only the entered directory's own read comes back here as gone: each level already
+/// took its own children's.
+fn gone_is_empty(walked: Result<(), FsError>) -> Result<(), FsError> {
+    match walked {
+        Err(FsError::ReadDir { path, source })
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            log::warn!(
+                "issue 824 walk: {} went away before it was read; skipped: {source}",
+                path.display()
+            );
+            Ok(())
+        }
+        walked => walked,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// issue 824: runs on each directory a walker is about to enter, after its parent listed
+    /// it — where a test takes the directory away, as a `git checkout` can. `#[tokio::test]`
+    /// runs on a current-thread runtime, so a test sees only the hook it set.
+    static BEFORE_ENTERING: std::cell::Cell<Option<fn(&Path)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn before_entering(dir: &Path) {
+    if let Some(hook) = BEFORE_ENTERING.with(std::cell::Cell::get) {
+        hook(dir);
+    }
 }
 
 /// Validate a user-supplied path: reject null bytes and non-absolute paths.
@@ -1375,7 +1423,9 @@ mod tests {
     }
 
     /// §387 A walk fails as a whole on the first directory it cannot list; the error
-    /// has to say which one. Unix only: the fixture is a permission bit.
+    /// has to say which one. Unix only: the fixture is a permission bit. A directory that is
+    /// gone when the walk reads it is skipped instead (the test below); this one also fails if
+    /// that skip widens to every error.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_walk_that_fails_names_the_directory_it_could_not_read() {
@@ -1404,6 +1454,68 @@ mod tests {
             match result {
                 Err(FsError::ReadDir { path, .. }) => assert_eq!(path, locked, "{walker}"),
                 other => panic!("{walker}: expected ReadDir for {locked:?}, got {other:?}"),
+            }
+        }
+    }
+
+    /// issue 824: a folder that goes away between its parent's listing and its own read — a
+    /// `git checkout` deleting it, or putting a file where it was — is walked as an empty one,
+    /// and the walk goes on. Fails if either walker stops skipping a gone folder (the walk
+    /// fails with `ReadDir`), or if `NotADirectory` is not taken as gone (the `replaced` row).
+    /// The file put in the folder's place is not collected: the parent listed a directory there.
+    /// That is accepted, not wanted — the watcher's event for the new file brings it in.
+    #[tokio::test]
+    async fn a_folder_gone_before_the_walk_reads_it_is_walked_as_empty() {
+        fn take_away(dir: &Path) {
+            let name = dir.file_name().and_then(|n| n.to_str());
+            if matches!(name, Some("removed" | "replaced")) {
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+            if name == Some("replaced") {
+                std::fs::write(dir, "a file now").unwrap();
+            }
+        }
+        /// Takes the hook off even when an assertion below fails.
+        struct Unhook;
+        impl Drop for Unhook {
+            fn drop(&mut self) {
+                BEFORE_ENTERING.with(|hook| hook.set(None));
+            }
+        }
+        BEFORE_ENTERING.with(|hook| hook.set(Some(take_away)));
+        let _unhook = Unhook;
+        for gone in ["removed", "replaced"] {
+            let dir = tempfile::TempDir::new().unwrap();
+            std::fs::create_dir_all(dir.path().join(gone).join("deep")).unwrap();
+            std::fs::write(dir.path().join(gone).join("lost.md"), "x").unwrap();
+            std::fs::create_dir_all(dir.path().join("other")).unwrap();
+            std::fs::write(dir.path().join("other").join("b.md"), "x").unwrap();
+            std::fs::write(dir.path().join("a.md"), "x").unwrap();
+            let expected = vec![
+                dir.path().join("a.md"),
+                dir.path().join("other").join("b.md"),
+            ];
+
+            let mut md = Vec::new();
+            let md_walk = collect_md_files(dir.path(), &mut md).await;
+            // The hook took the folder away; a second walker would find no folder to enter.
+            assert!(!dir.path().join(gone).is_dir(), "{gone}: the hook ran");
+            std::fs::remove_file(dir.path().join(gone)).ok();
+            std::fs::create_dir_all(dir.path().join(gone)).unwrap();
+            let mut all = Vec::new();
+            let all_walk = collect_all_files(dir.path(), &mut all).await;
+            assert!(
+                !dir.path().join(gone).is_dir(),
+                "{gone}: the hook ran again"
+            );
+
+            for (walker, walk, mut files) in [
+                ("collect_md_files", md_walk, md),
+                ("collect_all_files", all_walk, all),
+            ] {
+                assert!(walk.is_ok(), "{gone} {walker}: {walk:?}");
+                files.sort();
+                assert_eq!(files, expected, "{gone} {walker}");
             }
         }
     }
