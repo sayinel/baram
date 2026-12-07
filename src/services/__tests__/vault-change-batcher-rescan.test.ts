@@ -92,6 +92,21 @@ describe("createVaultChangeBatcher", () => {
       ]);
     });
 
+    // Fails if an empty path list is kept as paths: Rust reads it as the whole root, but merged
+    // with a later notice's paths it would narrow the root to them (`.git` alone, nothing rebuilt).
+    it("reads a root whole when a notice named an empty list of paths", async () => {
+      const rescan = vi.fn(async () => rescanned([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      batcher.rescan("/v", []);
+      batcher.rescan("/v", ["/v/.git"]);
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      expect(rescan.mock.calls).toEqual([["/v", undefined]]);
+    });
+
     // Fails if a root asked for again within the gap is rescanned at once (a burst of loss
     // reports would rebuild the vault every quiet window), or never.
     it("rescans a root again no sooner than the gap after its last rescan", async () => {

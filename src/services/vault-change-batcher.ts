@@ -59,7 +59,7 @@ export interface VaultChangeBatcher {
   dispose(): void;
   /**
    * issue 824 The watcher at `root` lost events: read it again where `paths` say, or the whole
-   * root when the notice named none.
+   * root when the notice named none (no list, or an empty one).
    */
   rescan(root: string, paths?: string[]): void;
   touch(path: string, kind: VaultEventKind): void;
@@ -324,7 +324,9 @@ export function createVaultChangeBatcher(
     },
     rescan(root, paths) {
       if (disposed) return;
-      queueRescan(root, paths === undefined ? null : new Set(paths));
+      // An empty list names no path, as Rust reads it: the whole root.
+      const named = paths === undefined || paths.length === 0 ? null : paths;
+      queueRescan(root, named && new Set(named));
       rescanRetries.delete(root);
       schedule();
     },

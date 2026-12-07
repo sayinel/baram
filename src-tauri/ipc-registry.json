@@ -2228,7 +2228,7 @@
       "spec": "§393",
       "phase": 3,
       "milestone": "M11",
-      "description": "issue 824 — OS 가 watcher 이벤트를 버렸다는 notify 의 알림(EventKind::Other + Flag::Rescan: macOS FSEvents MustScanSubDirs, Linux inotify 대기열 넘침, Windows 버퍼 넘침). watch_dir 에 넘긴 감시 root 하나를 싣고, 알림이 경로를 실었고 이벤트를 버렸다는 표시(notify 의 info 가 rescan 으로 시작)가 없으면 그 경로들을 paths 로 싣는다(macOS FSEvents 가 이벤트를 합친 폴더). 경로가 없거나 버렸다는 표시가 있으면 paths 를 싣지 않고 root 전체를 다시 읽게 한다. 메인 창의 useVaultChangeSync 가 듣고 root 마다 paths 를 합쳐(paths 없는 알림이 하나라도 있으면 root 전체) rescan_index 를 부른다. 다른 청취자(열린 탭, 파일 트리, task, git 배지)는 아직 듣지 않는다"
+      "description": "issue 824 — OS 가 watcher 이벤트를 버렸다는 notify 의 알림(EventKind::Other + Flag::Rescan: macOS FSEvents MustScanSubDirs, Linux inotify 대기열 넘침, Windows 버퍼 넘침). watch_dir 에 넘긴 감시 root 하나를 싣고, 알림이 경로를 실었고 이벤트를 버렸다는 표시(notify 의 info 가 rescan 으로 시작)가 없으면 그 경로들을 paths 로 싣는다(macOS FSEvents 가 이벤트를 합친 폴더). 경로가 없거나 버렸다는 표시가 있으면 paths 를 싣지 않고 root 전체를 다시 읽게 한다. 메인 창의 useVaultChangeSync 가 듣고 root 마다 paths 를 합쳐(paths 가 없거나 빈 알림이 하나라도 있으면 root 전체) rescan_index 를 부른다. 다른 청취자(열린 탭, 파일 트리, task, git 배지)는 아직 듣지 않는다"
     },
     {
       "name": "file:open-request",
