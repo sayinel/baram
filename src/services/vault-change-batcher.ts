@@ -145,16 +145,19 @@ export function createVaultChangeBatcher(
 
   /**
    * Wake when the soonest root held by its gap or its backoff (`gapLeft`) may go. A queued root
-   * whose wait has passed is not this timer's: `rescan` armed the quiet and max timers for it,
-   * and waking now would cut its quiet window short.
+   * whose wait has passed is not this timer's while the quiet timer is armed: that timer's `fire`
+   * takes it, and waking now would cut the quiet window of a root `rescan` just queued. With no
+   * quiet timer armed nothing else wakes such a root (one whose rescan failed in a send that went
+   * on past its backoff), so the timer wakes at once.
    */
   const armGap = () => {
     if (gapTimer) clearTimeout(gapTimer);
     gapTimer = null;
     const now = Date.now();
+    const quiet = quietTimer !== null;
     const waits = [...rescans]
       .map((root) => gapLeft(root, now))
-      .filter((wait) => wait > 0);
+      .filter((wait) => wait > 0 || !quiet);
     if (waits.length === 0) return;
     gapTimer = setTimeout(
       () => {

@@ -169,6 +169,31 @@ describe("createVaultChangeBatcher", () => {
       expect(rescan).toHaveBeenCalledTimes(2);
     });
 
+    // Fails if no timer wakes for a root whose backoff ran out while the rest of its send was
+    // still out: past its backoff when that send settles, it waited for the next watcher event.
+    it("retries a failed rescan whose backoff ran out while the paths were syncing", async () => {
+      const q = VAULT_SYNC_QUIET_MS;
+      const { calls, sync } = heldSync();
+      const rescan = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("watch /v again"))
+        .mockResolvedValue(answer([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync,
+      });
+      batcher.rescan("/v");
+      batcher.touch("/v/a.md", "changed");
+      await vi.advanceTimersByTimeAsync(q); // /v fails at q, the paths go out after it
+      await vi.advanceTimersByTimeAsync(2 * q); // its backoff (q) ends while they are out
+      expect(rescan).toHaveBeenCalledTimes(1);
+      calls[0].release(answer([]));
+      await settle();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rescan).toHaveBeenCalledTimes(2);
+    });
+
     // Fails if a failed rescan counts as a failed send: the paths would wait out the backoff of
     // the root's failures (4000 ms after the fourth) instead of their own quiet window.
     it("keeps the paths on their own timing while a root keeps failing", async () => {
