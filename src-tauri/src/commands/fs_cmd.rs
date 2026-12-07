@@ -337,8 +337,8 @@ pub async fn import_dir(
 /// rescan that finished late could put an older watcher back. A root nobody watches any more
 /// gets none — this never adds a watch. `Err` when the watch fails: a rebuild without it would
 /// be stale as it publishes, so the caller answers with the error and the batcher asks again
-/// after that root's backoff. The lock is held while inotify walks the tree; `watch_dir` waits
-/// for it.
+/// after that root's backoff. The lock is held while inotify walks the tree, and `watch_dir`
+/// waits for it, so both callers run this on a blocking thread (`spawn_blocking`).
 pub(crate) fn rewatch(root: &str, watchers: &crate::WatcherState) -> Result<(), String> {
     use notify::Watcher;
     check(root)?;
@@ -351,21 +351,28 @@ pub(crate) fn rewatch(root: &str, watchers: &crate::WatcherState) -> Result<(), 
         .map_err(|e| format!("watch {root} again: {e}"))
 }
 
+/// Watch `path` for `file:*` events. issue 824: both steps block — on Linux `start_watching`
+/// walks the tree to put a watch on every folder, and the insert waits for the watcher lock,
+/// which `rewatch` holds while it walks — so they run on a blocking thread
+/// (`spawn_blocking`) rather than on a worker of the async runtime.
 #[tauri::command]
-pub async fn watch_dir(
-    path: String,
-    app_handle: tauri::AppHandle,
-    watcher_state: tauri::State<'_, crate::WatcherState>,
-) -> Result<(), String> {
+pub async fn watch_dir(path: String, app_handle: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
     check(&path)?;
     // No check_vault here — watching a directory only monitors events,
     // it doesn't read/write files. Security is enforced on file operations.
-    let new_watcher = crate::fs::start_watching(&path, app_handle).map_err(|e| e.to_string())?;
-    // Key by PATH (not context ID) to prevent watcher accumulation
-    // when context IDs change due to dedup or restart
-    let mut guard = watcher_state.0.lock().map_err(|e| e.to_string())?;
-    guard.insert(path.clone(), new_watcher);
-    Ok(())
+    tokio::task::spawn_blocking(move || {
+        let new_watcher =
+            crate::fs::start_watching(&path, app_handle.clone()).map_err(|e| e.to_string())?;
+        // Key by PATH (not context ID) to prevent watcher accumulation
+        // when context IDs change due to dedup or restart
+        let watchers = app_handle.state::<crate::WatcherState>();
+        let mut guard = watchers.0.lock().map_err(|e| e.to_string())?;
+        guard.insert(path, new_watcher);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// §53 ZIP 파일 추출 — Notion 내보내기 호환

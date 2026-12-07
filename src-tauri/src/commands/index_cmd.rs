@@ -65,16 +65,24 @@ pub async fn update_file_index(
 /// notice with paths comes from FSEvents, where watching the same path again changes nothing
 /// (`rewatch`), so one that reaches no index costs no more than that. Answers like
 /// `sync_index_paths`, for `useVaultChangeSync` to announce, and says whether a rebuild failed
-/// in a way that may pass (`RescanAnswer::retry`), for the batcher to ask again.
+/// in a way that may pass (`RescanAnswer::retry`), for the batcher to ask again. The watch runs
+/// on a blocking thread: on Linux it walks the tree while holding the watcher lock.
 #[tauri::command]
 pub async fn rescan_index(
     root: String,
     paths: Option<Vec<String>>,
-    watcher_state: State<'_, crate::WatcherState>,
+    app_handle: tauri::AppHandle,
     state: State<'_, LinkIndexState>,
     ctx_mgr: State<'_, ContextManager>,
 ) -> Result<RescanAnswer, String> {
-    crate::commands::fs_cmd::rewatch(&root, watcher_state.inner())?;
+    use tauri::Manager;
+    let watched = root.clone();
+    tokio::task::spawn_blocking(move || {
+        let watchers = app_handle.state::<crate::WatcherState>();
+        crate::commands::fs_cmd::rewatch(&watched, watchers.inner())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     rescan_index_inner(&state, &ctx_mgr, &root, paths.as_deref()).await
 }
 
