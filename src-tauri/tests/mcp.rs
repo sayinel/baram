@@ -254,16 +254,39 @@ fn a_request_before_the_handshake_is_refused_and_the_handshake_still_works() {
     assert_eq!(ended.code, 0, "{}", ended.stderr);
 }
 
-/// A first message that is no request — here a notification — ends the session before it
-/// starts: rmcp's `serve` fails with `ExpectedInitializeRequest`, and the server writes one
-/// line on stderr and exits 1 (spec 0068 §3.1).
+/// Before the handshake, rmcp drops a notification and goes on waiting for `initialize` (its
+/// pre-handshake loop in `service/server.rs`); the session then starts as usual. Pinned here
+/// because an rmcp update moved it — up to 3.11 a first notification ended the session with
+/// `ExpectedInitializeRequest`, and 3.12.1 drops it (rust-sdk #1506).
+///
+/// What fails this: an rmcp that ends the session at the notification again — the
+/// `initialize` after it gets no answer — or that answers it.
+#[test]
+fn a_notification_before_the_handshake_is_dropped_and_the_handshake_still_works() {
+    let sb = sandbox();
+    let mut s = session(&sb, &["--vault", &vault_arg(&sb)]);
+    s.notify("notifications/initialized");
+    let reply = s.handshake();
+    assert_eq!(
+        reply["result"]["serverInfo"]["name"],
+        json!("baram"),
+        "{reply}"
+    );
+    let ended = s.end();
+    assert_eq!(ended.code, 0, "{}", ended.stderr);
+    assert_eq!(ended.seen.len(), 1, "{:?}", ended.seen);
+}
+
+/// A first message that is neither a request nor a notification — here a response — ends
+/// the session before it starts: rmcp's `serve` fails with `ExpectedInitializeRequest`, and
+/// the server writes one line on stderr and exits 1 (spec 0068 §3.1).
 ///
 /// What fails this: every `serve` failure reported as exit 0, or without a line on stderr.
 #[test]
 fn a_first_message_that_is_no_request_ends_the_server_with_exit_1() {
     let sb = sandbox();
     let mut s = session(&sb, &["--vault", &vault_arg(&sb)]);
-    s.notify("notifications/initialized");
+    s.send(&json!({ "jsonrpc": "2.0", "id": 1, "result": {} }));
     let ended = s.end();
     assert_eq!(ended.code, 1, "{}", ended.stderr);
     assert!(ended.seen.is_empty(), "{:?}", ended.seen);
