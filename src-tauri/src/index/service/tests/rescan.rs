@@ -15,10 +15,11 @@ async fn a_rescan_brings_in_what_the_lost_events_changed() {
 
     let answer = rescan_index_inner(&state, &ctx, &root, None).await.unwrap();
 
-    assert_eq!(answer.contexts, vec!["ctx-a"]);
-    assert!(answer.links_changed);
-    assert!(answer.tree_changed);
-    assert!(answer.notes.is_empty());
+    assert_eq!(answer.synced.contexts, vec!["ctx-a"]);
+    assert!(answer.synced.links_changed);
+    assert!(answer.synced.tree_changed);
+    assert!(answer.synced.notes.is_empty());
+    assert!(!answer.retry);
     let b = at(&root, &["b.md"]);
     assert_eq!(
         sources_of(&state, &ctx, &b).await,
@@ -41,7 +42,7 @@ async fn a_rescan_of_a_vault_root_rebuilds_its_nested_registration_too() {
 
     let answer = rescan_index_inner(&state, &ctx, &root, None).await.unwrap();
 
-    assert_eq!(answer.contexts, vec!["ctx-a", "ctx-inner"]);
+    assert_eq!(answer.synced.contexts, vec!["ctx-a", "ctx-inner"]);
     let n = at(&inner, &["n.md"]);
     for key in [root.as_str(), inner.as_str()] {
         assert!(knows(&state, key, &n).await, "{key} holds {n}");
@@ -61,7 +62,7 @@ async fn a_rescan_of_a_folder_inside_a_vault_rebuilds_that_vault() {
         .await
         .unwrap();
 
-    assert_eq!(answer.contexts, vec!["ctx-a"]);
+    assert_eq!(answer.synced.contexts, vec!["ctx-a"]);
     assert!(knows(&state, &root, &at(&root, &["sub", "n.md"])).await);
 }
 
@@ -76,9 +77,9 @@ async fn a_context_with_no_live_index_is_left_to_its_next_build() {
 
     let answer = rescan_index_inner(&state, &ctx, &root, None).await.unwrap();
 
-    assert!(answer.contexts.is_empty());
-    assert!(!answer.links_changed);
-    assert!(!answer.tree_changed);
+    assert!(answer.synced.contexts.is_empty());
+    assert!(!answer.synced.links_changed);
+    assert!(!answer.synced.tree_changed);
     assert_eq!(state.build_root(&root).await, None);
 }
 
@@ -114,7 +115,7 @@ async fn a_build_that_read_before_the_loss_does_not_answer_the_rescan() {
         .unwrap();
     drop(held);
 
-    assert_eq!(rescan.await.unwrap().contexts, vec!["ctx-a"]);
+    assert_eq!(rescan.await.unwrap().synced.contexts, vec!["ctx-a"]);
     let b = at(&root, &["b.md"]);
     assert_eq!(
         sources_of(&state, &ctx, &b).await,
@@ -142,7 +143,7 @@ async fn a_first_build_still_reading_is_rebuilt_over_once_it_publishes() {
         drop(held);
     });
 
-    assert_eq!(answer.unwrap().contexts, vec!["ctx-a"]);
+    assert_eq!(answer.unwrap().synced.contexts, vec!["ctx-a"]);
     let b = at(&root, &["b.md"]);
     assert_eq!(
         sources_of(&state, &ctx, &b).await,
@@ -164,7 +165,7 @@ async fn a_loss_named_under_a_skipped_folder_rebuilds_nothing() {
         .await
         .unwrap();
 
-    assert!(answer.contexts.is_empty());
+    assert!(answer.synced.contexts.is_empty());
     assert!(!knows(&state, &root, &at(&root, &["c.md"])).await);
 }
 
@@ -181,7 +182,7 @@ async fn a_loss_named_under_a_walked_folder_rebuilds_the_vault() {
         .await
         .unwrap();
 
-    assert_eq!(answer.contexts, vec!["ctx-a"]);
+    assert_eq!(answer.synced.contexts, vec!["ctx-a"]);
     assert!(knows(&state, &root, &at(&root, &["sub", "c.md"])).await);
 }
 
@@ -207,7 +208,7 @@ async fn a_loss_named_in_or_above_a_hidden_registration_rebuilds_only_it() {
             .await
             .unwrap();
 
-        assert_eq!(answer.contexts, vec!["ctx-inner"], "{named:?}");
+        assert_eq!(answer.synced.contexts, vec!["ctx-inner"], "{named:?}");
         assert!(
             knows(&state, &inner, &at(&inner, &["n.md"])).await,
             "{named:?}"
@@ -239,7 +240,7 @@ async fn a_loss_named_nowhere_usable_rebuilds_everything() {
             .await
             .unwrap();
 
-        assert_eq!(answer.contexts, vec!["ctx-a"], "{row}");
+        assert_eq!(answer.synced.contexts, vec!["ctx-a"], "{row}");
         assert!(knows(&state, &root, &at(&root, &["c.md"])).await, "{row}");
     }
 }
@@ -264,6 +265,178 @@ async fn a_loss_named_at_a_folder_that_became_a_link_rebuilds_the_vault() {
         .await
         .unwrap();
 
-    assert_eq!(answer.contexts, vec!["ctx-a"]);
+    assert_eq!(answer.synced.contexts, vec!["ctx-a"]);
     assert!(!knows(&state, &root, &n).await);
+}
+
+/// Whether the permission bits bind this user: running as root, a `000` folder still reads, and
+/// the tests that make one unreadable have nothing to test.
+#[cfg(unix)]
+fn permissions_bind() -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let probe = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(probe.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let binds = std::fs::read_dir(probe.path()).is_err();
+    std::fs::set_permissions(probe.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    binds
+}
+
+/// A rebuild that failed for a reason that passes asks to be tried again, and the contexts that
+/// did rebuild are still named. Here a folder is unreadable when the rebuild walks into it and
+/// readable again when the failure is walked for (`fs::BEFORE_ENTERING` flips it). Fails if a
+/// failure that does not happen again is not retried.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_rebuild_failure_that_passes_asks_to_be_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    thread_local! {
+        static ENTERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    fn unreadable_once(dir: &std::path::Path) {
+        if dir.file_name().is_some_and(|name| name == "flaky") {
+            let first = ENTERED.with(|n| {
+                n.set(n.get() + 1);
+                n.get() == 1
+            });
+            let mode = if first { 0o000 } else { 0o755 };
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+    }
+    struct Unhook;
+    impl Drop for Unhook {
+        fn drop(&mut self) {
+            crate::fs::BEFORE_ENTERING.with(|hook| hook.set(None));
+        }
+    }
+    if !permissions_bind() {
+        eprintln!("skipped: this user can read a 000 directory");
+        return;
+    }
+    let ctx = ContextManager::new();
+    let (dir, root, state) = built(&ctx, &[("flaky/f.md", "x"), ("sub/keep.md", "x")]).await;
+    let inner = at(&root, &["sub"]);
+    ctx.add(info("ctx-inner", &inner, ContextType::Folder))
+        .await
+        .unwrap();
+    refresh_index_inner(&state, &ctx, &inner).await.unwrap();
+    crate::fs::BEFORE_ENTERING.with(|hook| hook.set(Some(unreadable_once)));
+    let _unhook = Unhook;
+
+    let answer = rescan_index_inner(&state, &ctx, &root, None).await.unwrap();
+    let flaky = dir.path().join("flaky");
+    std::fs::set_permissions(&flaky, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(
+        ENTERED.with(std::cell::Cell::get),
+        2,
+        "built once, walked for once"
+    );
+    assert!(answer.retry);
+    assert_eq!(answer.synced.contexts, vec!["ctx-inner"]);
+}
+
+/// A folder the walk may not read fails every rebuild the same way (§387), so it is not retried:
+/// retrying would rebuild the vault on every backoff. Fails if `PermissionDenied` counts as a
+/// failure that may pass.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_the_walk_may_not_read_is_not_retried() {
+    use std::os::unix::fs::PermissionsExt;
+    if !permissions_bind() {
+        eprintln!("skipped: this user can read a 000 directory");
+        return;
+    }
+    let ctx = ContextManager::new();
+    let (dir, root, state) = built(&ctx, &[("locked/f.md", "x")]).await;
+    let locked = dir.path().join("locked");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let answer = rescan_index_inner(&state, &ctx, &root, None).await.unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(answer.synced.contexts.is_empty());
+    assert!(!answer.retry);
+}
+
+/// A vault whose folder was deleted, or had a file put in its place, fails every rebuild the same
+/// way, so it is not retried. Fails if a root that is gone (`NotFound`, the `deleted` row) or
+/// replaced (`NotADirectory`, the `file` row) counts as a failure that may pass.
+#[tokio::test]
+async fn a_vault_whose_folder_is_gone_is_not_retried() {
+    for row in ["deleted", "file"] {
+        let ctx = ContextManager::new();
+        let (dir, root, state) = built(&ctx, &[]).await;
+        std::fs::remove_dir_all(dir.path()).unwrap();
+        if row == "file" {
+            std::fs::write(dir.path(), "a file now").unwrap();
+        }
+
+        let answer = rescan_index_inner(&state, &ctx, &root, None).await.unwrap();
+        if row == "file" {
+            std::fs::remove_file(dir.path()).unwrap();
+        }
+
+        assert!(answer.synced.contexts.is_empty(), "{row}");
+        assert!(!answer.retry, "{row}");
+    }
+}
+
+/// A registration whose path is a link that now points somewhere else is refused by the build,
+/// and not walked to decide on a retry: the walk would read a tree outside the registration, and
+/// asking again cannot help until the registration is fixed. Fails if the failure is walked
+/// whatever the root resolves to now (the new target walks fine, so `retry` would be set).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_root_that_now_names_another_folder_is_not_walked_or_retried() {
+    let ctx = ContextManager::new();
+    let base = tempfile::tempdir().unwrap();
+    let real = base.path().join("real");
+    let other = base.path().join("other");
+    for dir in [&real, &other] {
+        std::fs::create_dir(dir).unwrap();
+        std::fs::write(dir.join("a.md"), "see [[b]]").unwrap();
+    }
+    let link = base.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let key = link.to_str().unwrap().to_string();
+    ctx.add(info("ctx-link", &key, ContextType::Folder))
+        .await
+        .unwrap();
+    let state = LinkIndexState::new();
+    refresh_index_inner(&state, &ctx, &key).await.unwrap();
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+
+    let answer = rescan_index_inner(&state, &ctx, base.path().to_str().unwrap(), None)
+        .await
+        .unwrap();
+
+    assert!(answer.synced.contexts.is_empty());
+    assert!(!answer.retry);
+}
+
+/// The answer goes over IPC as one flat object: `IndexSyncAnswer`'s fields with `retry` beside
+/// them (`IndexRescanAnswer`). Fails if `synced` is no longer flattened (the fields would sit
+/// under `synced`, and the frontend would announce nothing), or a field is renamed.
+#[test]
+fn a_rescan_answer_goes_over_ipc_as_one_flat_object() {
+    let answer = RescanAnswer {
+        synced: SyncAnswer {
+            contexts: vec!["ctx-a".to_string()],
+            links_changed: true,
+            notes: Vec::new(),
+            tree_changed: true,
+        },
+        retry: true,
+    };
+    assert_eq!(
+        serde_json::to_value(&answer).unwrap(),
+        serde_json::json!({
+            "contexts": ["ctx-a"],
+            "linksChanged": true,
+            "notes": [],
+            "treeChanged": true,
+            "retry": true,
+        })
+    );
 }

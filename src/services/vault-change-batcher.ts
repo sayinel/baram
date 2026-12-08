@@ -33,7 +33,19 @@
 // `rescan_index` also fails when it cannot watch the root again, which can last (a root that is
 // gone, Linux's limit on watches); on the paths' backoff, such a root would hold every path sync
 // up to `VAULT_SYNC_RETRY_MAX_MS` for as long as it fails.
-import type { IndexSyncAnswer, IndexSyncPath } from "../ipc/types";
+//
+// A rescan that answers but asks to be tried again (`retry`: a rebuild failed in a way that may
+// pass) is announced for what did rebuild, and its root goes back the same way, whole, on the same
+// backoff — at most `VAULT_RESCAN_RETRY_LIMIT` times in a row. Rust leaves out the failures it
+// knows recur (a root that is gone, a folder it may not read); the limit stops one it cannot tell
+// from rebuilding the vault every `VAULT_SYNC_RETRY_MAX_MS` for good. The root waits for the
+// watcher's next report then. A new report for the root gives it the whole limit again: it stands
+// for a loss of its own, which must not inherit the retries an earlier one used up.
+import type {
+  IndexRescanAnswer,
+  IndexSyncAnswer,
+  IndexSyncPath,
+} from "../ipc/types";
 
 import { logger } from "../utils/logger";
 
@@ -41,6 +53,7 @@ export const VAULT_SYNC_MAX_WAIT_MS = 2000;
 export const VAULT_SYNC_QUIET_MS = 500;
 export const VAULT_SYNC_RETRY_MAX_MS = 30_000;
 export const VAULT_RESCAN_GAP_MS = 10_000;
+export const VAULT_RESCAN_RETRY_LIMIT = 8;
 
 export interface VaultChangeBatcher {
   dispose(): void;
@@ -61,7 +74,7 @@ export interface VaultChangeBatcherOptions {
    */
   onSynced: (answer: IndexSyncAnswer) => void;
   quietMs?: number;
-  rescan: (root: string, paths?: string[]) => Promise<IndexSyncAnswer>;
+  rescan: (root: string, paths?: string[]) => Promise<IndexRescanAnswer>;
   rescanGapMs?: number;
   sync: (paths: IndexSyncPath[]) => Promise<IndexSyncAnswer>;
 }
@@ -82,6 +95,8 @@ export function createVaultChangeBatcher(
   const rescannedAt = new Map<string, number>();
   /** Root → its rescans that failed in a row; while there are any, it waits their backoff. */
   const rescanFailures = new Map<string, number>();
+  /** Root → its rescans in a row that answered asking to be tried again (`retry`). */
+  const rescanRetries = new Map<string, number>();
   let quietTimer: null | ReturnType<typeof setTimeout> = null;
   let maxTimer: null | ReturnType<typeof setTimeout> = null;
   /** Set while backing off after a failed sync; the queue only grows until it fires. */
@@ -159,6 +174,32 @@ export function createVaultChangeBatcher(
     }
   };
 
+  /** Put `root` back, whole, to go again after the backoff of one more failure. */
+  const backOff = (root: string) => {
+    queueRescan(root, null);
+    rescannedAt.set(root, Date.now());
+    rescanFailures.set(root, (rescanFailures.get(root) ?? 0) + 1);
+  };
+
+  /**
+   * After a rescan that asked to be tried again: back off, unless it has asked
+   * `VAULT_RESCAN_RETRY_LIMIT` times in a row already.
+   */
+  const askAgain = (root: string) => {
+    const retries = (rescanRetries.get(root) ?? 0) + 1;
+    if (retries > VAULT_RESCAN_RETRY_LIMIT) {
+      logger.warn(
+        "[vault-sync] rescan_index kept asking to be tried again; left to the watcher",
+        root,
+      );
+      rescanRetries.delete(root);
+      rescanFailures.delete(root);
+      return;
+    }
+    rescanRetries.set(root, retries);
+    backOff(root);
+  };
+
   /** The queued roots whose gap has ended, with their paths, taken out of the queue. */
   const takeDueRescans = (now: number) => {
     const due = [...rescans].filter(([root]) => gapLeft(root, now) === 0);
@@ -209,16 +250,21 @@ export function createVaultChangeBatcher(
       if (disposed) break;
       rescannedAt.set(root, Date.now());
       try {
-        deliver(
-          await options.rescan(root, paths === null ? undefined : [...paths]),
+        const answer = await options.rescan(
+          root,
+          paths === null ? undefined : [...paths],
         );
-        rescanFailures.delete(root);
+        deliver(answer);
+        if (answer.retry) {
+          askAgain(root);
+        } else {
+          rescanFailures.delete(root);
+          rescanRetries.delete(root);
+        }
       } catch (err) {
         // Only this root backs off (`gapLeft`); the send does not count as failed.
         logger.warn("[vault-sync] rescan_index failed; will retry", err);
-        queueRescan(root, null);
-        rescannedAt.set(root, Date.now());
-        rescanFailures.set(root, (rescanFailures.get(root) ?? 0) + 1);
+        backOff(root);
       }
     }
     if (batch.length > 0 && !disposed) {
@@ -283,6 +329,7 @@ export function createVaultChangeBatcher(
     rescan(root, paths) {
       if (disposed) return;
       queueRescan(root, paths === undefined ? null : new Set(paths));
+      rescanRetries.delete(root);
       schedule();
     },
     touch(path, kind) {

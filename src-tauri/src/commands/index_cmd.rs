@@ -13,7 +13,7 @@ use crate::index::service::{
     get_backlinks_inner, get_link_index_inner, refresh_index_inner, rename_block_id_inner,
     rename_file_with_links_inner, rename_namespace_inner, require_registered_root,
     rescan_index_inner, sync_index_paths_inner, update_file_index_inner, LinkIndexState,
-    NamespaceRenameResult, RenameResult, SyncAnswer, SyncPath,
+    NamespaceRenameResult, RenameResult, RescanAnswer, SyncAnswer, SyncPath,
 };
 use crate::index::{
     find_unlinked_mentions, BacklinkResult, IndexStats, LinkGraph, UnlinkedMentionResult,
@@ -64,7 +64,8 @@ pub async fn update_file_index(
 /// again; if it fails, nothing is rebuilt and the error goes back for the batcher to retry. A
 /// notice with paths comes from FSEvents, where watching the same path again changes nothing
 /// (`rewatch`), so one that reaches no index costs no more than that. Answers like
-/// `sync_index_paths`, for `useVaultChangeSync` to announce.
+/// `sync_index_paths`, for `useVaultChangeSync` to announce, and says whether a rebuild failed
+/// in a way that may pass (`RescanAnswer::retry`), for the batcher to ask again.
 #[tauri::command]
 pub async fn rescan_index(
     root: String,
@@ -72,7 +73,7 @@ pub async fn rescan_index(
     watcher_state: State<'_, crate::WatcherState>,
     state: State<'_, LinkIndexState>,
     ctx_mgr: State<'_, ContextManager>,
-) -> Result<SyncAnswer, String> {
+) -> Result<RescanAnswer, String> {
     crate::commands::fs_cmd::rewatch(&root, watcher_state.inner())?;
     rescan_index_inner(&state, &ctx_mgr, &root, paths.as_deref()).await
 }

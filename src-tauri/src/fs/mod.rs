@@ -164,7 +164,7 @@ thread_local! {
     /// issue 824: runs on each directory a walker is about to enter, after its parent listed
     /// it — where a test takes the directory away, as a `git checkout` can. `#[tokio::test]`
     /// runs on a current-thread runtime, so a test sees only the hook it set.
-    static BEFORE_ENTERING: std::cell::Cell<Option<fn(&Path)>> =
+    pub(crate) static BEFORE_ENTERING: std::cell::Cell<Option<fn(&Path)>> =
         const { std::cell::Cell::new(None) };
 }
 

@@ -18,6 +18,7 @@ beforeEach(() => {
     contexts: [],
     linksChanged: false,
     notes: [],
+    retry: false,
     treeChanged: false,
   });
 });

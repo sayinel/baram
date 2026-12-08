@@ -31,6 +31,14 @@
 //! It runs with `coalesce: false`: a build that was already reading when the events were lost
 //! may have read before them, so publishing its result would keep what they missed.
 //!
+//! A context whose rebuild fails is left out of the answer, which still names the others. The
+//! answer asks to be tried again (`RescanAnswer::retry`) when such a failure may pass
+//! (`worth_retrying`): the folder walk is run again on that context's root, as
+//! `cli::ops::index_failure` does to name what failed, the error having become a string on the
+//! way. A root that is gone and a folder the walk may not read fail the same way every time, so
+//! they are not retried: retrying them would rebuild the vault on every backoff. A folder under
+//! the root that went away does not fail the walk at all (`fs::gone_is_empty`).
+//!
 //! Only contexts with a live index are rebuilt, under the spelling that index was built from
 //! (`LinkIndexState::build_root`). After waiting for any build in flight, the rescan leaves a
 //! context with no live index to its next build, which reads the disk after the loss. A first
@@ -43,7 +51,22 @@ use super::state::LinkIndexState;
 use super::sync::SyncAnswer;
 use crate::context::manager::resolve_canonical;
 use crate::context::ContextManager;
+use crate::fs::FsError;
+use serde::Serialize;
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
+
+/// What `rescan_index` answers: what the rebuilds changed, as `sync_index_paths` answers it, and
+/// whether to ask again.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RescanAnswer {
+    #[serde(flatten)]
+    pub synced: SyncAnswer,
+    /// True when a context's rebuild failed in a way that may pass (`worth_retrying`); the
+    /// batcher then asks again for the whole watch root after that root's backoff.
+    pub retry: bool,
+}
 
 /// Where the watcher lost events, as `rescan_index` was told (see the module doc).
 enum Lost {
@@ -104,15 +127,17 @@ impl Lost {
 /// The answer names the contexts rebuilt — what `useVaultChangeSync` announces — with
 /// `links_changed` and `tree_changed` set when there is one: a rebuild can change any link and
 /// any note, and names none (`notes` stays empty, like a folder refill). A context whose rebuild
-/// fails is logged and left out; the others still answer.
+/// fails is logged and left out; the others still answer, and `retry` says whether a failure
+/// may pass.
 pub(crate) async fn rescan_index_inner(
     state: &LinkIndexState,
     ctx_mgr: &ContextManager,
     watch_root: &str,
     paths: Option<&[String]>,
-) -> Result<SyncAnswer, String> {
+) -> Result<RescanAnswer, String> {
     let lost = Lost::reported(watch_root, paths);
     let mut rebuilt = Vec::new();
+    let mut retry = false;
     for ctx in ctx_mgr.directory_contexts_overlapping(watch_root).await {
         if !lost.reaches(&ctx.canonical_path) {
             continue;
@@ -128,15 +153,50 @@ pub(crate) async fn rescan_index_inner(
         };
         match built {
             Ok(_) => rebuilt.push(ctx.info.id.clone()),
-            Err(e) => log::warn!("issue 824 rescan of {key} after lost watcher events: {e}"),
+            Err(e) => {
+                let passing = worth_retrying(&spelling, &ctx.canonical_path).await;
+                retry |= passing;
+                let then = if passing {
+                    "asking again"
+                } else {
+                    "not retried"
+                };
+                log::warn!("issue 824 rescan of {key} after lost watcher events ({then}): {e}");
+            }
         }
     }
     rebuilt.sort();
     let any = !rebuilt.is_empty();
-    Ok(SyncAnswer {
-        contexts: rebuilt,
-        links_changed: any,
-        notes: Vec::new(),
-        tree_changed: any,
+    Ok(RescanAnswer {
+        synced: SyncAnswer {
+            contexts: rebuilt,
+            links_changed: any,
+            notes: Vec::new(),
+            tree_changed: any,
+        },
+        retry,
     })
+}
+
+/// Whether a context whose rebuild failed may rebuild if asked again. The root (`spelling`) is
+/// walked only while it still resolves to the registered directory (`registered`): the build
+/// refuses a spelling that names another directory now (a link retargeted), and walking it
+/// would read a tree outside the registration. Such a root is not retried; the registration has
+/// to be fixed first. The walk is the build's (`fs::collect_md_files`): one that fails with the
+/// root gone (`NotFound`, or `NotADirectory` for a file in its place) or a folder it may not read
+/// (`PermissionDenied`) will fail the same way again. Any other error, or a walk that now goes
+/// through, may pass. It is a second walk, at another moment: an error it meets need not be the
+/// one the build met. Run on the failure path only; the walk reads no file.
+async fn worth_retrying(spelling: &str, registered: &Path) -> bool {
+    if resolve_canonical(spelling).ok().as_deref() != Some(registered) {
+        return false;
+    }
+    let mut files = Vec::new();
+    match crate::fs::collect_md_files(Path::new(spelling), &mut files).await {
+        Err(FsError::ReadDir { source, .. }) => !matches!(
+            source.kind(),
+            ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied
+        ),
+        _ => true,
+    }
 }

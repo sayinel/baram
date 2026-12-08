@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type {
   BacklinkEntry,
+  IndexRescanAnswer,
   IndexStats,
   IndexSyncAnswer,
   IndexSyncPath,
@@ -72,13 +73,14 @@ export async function updateFileIndex(filePath: string): Promise<void> {
 /**
  * issue 824 The watcher at `root` lost events: watch `root` again on that watcher and rebuild
  * every link index it could have fed, or only those `paths` can reach when the notice named them.
- * Answers like `syncIndexPaths`, naming the contexts rebuilt.
+ * Answers like `syncIndexPaths`, naming the contexts rebuilt, and with `retry` when a rebuild
+ * failed in a way that may pass.
  */
 export async function rescanIndex(
   root: string,
   paths?: string[],
-): Promise<IndexSyncAnswer> {
-  return invoke<IndexSyncAnswer>("rescan_index", {
+): Promise<IndexRescanAnswer> {
+  return invoke<IndexRescanAnswer>("rescan_index", {
     paths: paths ?? null,
     root,
   });

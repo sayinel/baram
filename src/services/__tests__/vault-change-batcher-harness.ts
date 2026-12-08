@@ -1,7 +1,7 @@
 // §393 — the fakes shared by the batcher's test files (`vault-change-batcher.test.ts`, its
 // `-retry` and `-rescan` siblings). Moved out of the first so the issue 824 rows could live in
 // their own files instead of growing it.
-import type { IndexSyncAnswer } from "../../ipc/types";
+import type { IndexRescanAnswer, IndexSyncAnswer } from "../../ipc/types";
 
 import { vi } from "vitest";
 
@@ -23,6 +23,12 @@ export const answer = (contexts: string[]): IndexSyncAnswer => ({
   notes: [],
   treeChanged: false,
 });
+
+/** A rescan's answer naming `contexts`, asking to be tried again when `retry`. */
+export const rescanned = (
+  contexts: string[],
+  retry = false,
+): IndexRescanAnswer => ({ ...answer(contexts), retry });
 
 /** A `sync` whose answer the test releases by hand. */
 export function heldSync() {

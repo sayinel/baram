@@ -226,6 +226,7 @@ describe("useVaultChangeSync", () => {
       contexts: ["ctx-1"],
       linksChanged: true,
       notes: [],
+      retry: false,
       treeChanged: true,
     });
     const published: string[] = [];
@@ -256,6 +257,7 @@ describe("useVaultChangeSync", () => {
       contexts: [],
       linksChanged: false,
       notes: [],
+      retry: false,
       treeChanged: false,
     });
     renderHook(() => useVaultChangeSync());

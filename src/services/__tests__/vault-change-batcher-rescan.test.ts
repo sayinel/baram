@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   VAULT_RESCAN_GAP_MS,
+  VAULT_RESCAN_RETRY_LIMIT,
   VAULT_SYNC_QUIET_MS,
   type VaultChangeBatcherOptions,
 } from "../vault-change-batcher";
@@ -12,6 +13,7 @@ import {
   answer,
   createVaultChangeBatcher,
   heldSync,
+  rescanned,
   settle,
 } from "./vault-change-batcher-harness";
 
@@ -28,7 +30,7 @@ describe("createVaultChangeBatcher", () => {
       const onSynced = vi.fn();
       const rescan = vi.fn(async (root: string) => {
         order.push(`rescan ${root}`);
-        return answer(["ctx-v"]);
+        return rescanned(["ctx-v"]);
       });
       const sync = vi.fn(async () => {
         order.push("sync");
@@ -44,14 +46,14 @@ describe("createVaultChangeBatcher", () => {
       await vi.advanceTimersByTimeAsync(1);
       await settle();
       expect(order).toEqual(["rescan /v", "sync"]);
-      expect(onSynced).toHaveBeenCalledWith(answer(["ctx-v"]));
+      expect(onSynced).toHaveBeenCalledWith(rescanned(["ctx-v"]));
     });
 
     // Fails if a root's paths are not passed on, or if a later notice's paths replace the earlier
     // ones instead of adding to them (`/v/a` would be lost; the order is not compared).
     it("passes on the paths a root's notices named, added up", async () => {
       const rescan = vi.fn<VaultChangeBatcherOptions["rescan"]>(async () =>
-        answer([]),
+        rescanned([]),
       );
       const batcher = createVaultChangeBatcher({
         onSynced: vi.fn(),
@@ -73,7 +75,7 @@ describe("createVaultChangeBatcher", () => {
     // Fails if a notice that named no path loses to one that named some, in either order: the
     // root would be read only where the paths say, missing what the whole-root notice stood for.
     it("reads a root whole once any notice for it named no path, either way round", async () => {
-      const rescan = vi.fn(async () => answer([]));
+      const rescan = vi.fn(async () => rescanned([]));
       const batcher = createVaultChangeBatcher({
         onSynced: vi.fn(),
         rescan,
@@ -93,7 +95,7 @@ describe("createVaultChangeBatcher", () => {
     // Fails if a root asked for again within the gap is rescanned at once (a burst of loss
     // reports would rebuild the vault every quiet window), or never.
     it("rescans a root again no sooner than the gap after its last rescan", async () => {
-      const rescan = vi.fn(async () => answer([]));
+      const rescan = vi.fn(async () => rescanned([]));
       const batcher = createVaultChangeBatcher({
         onSynced: vi.fn(),
         rescan,
@@ -111,7 +113,7 @@ describe("createVaultChangeBatcher", () => {
 
     // Fails if paths wait with a root that waits for its gap.
     it("does not hold paths behind a root that waits for its gap", async () => {
-      const rescan = vi.fn(async () => answer([]));
+      const rescan = vi.fn(async () => rescanned([]));
       const sync = vi.fn(async () => answer([]));
       const batcher = createVaultChangeBatcher({
         onSynced: vi.fn(),
@@ -131,7 +133,7 @@ describe("createVaultChangeBatcher", () => {
     // while a sync is out would go when that sync settles, before its own quiet window ends.
     it("lets a newly asked root wait for its quiet window when a sync settles", async () => {
       const { calls, sync } = heldSync();
-      const rescan = vi.fn(async () => answer([]));
+      const rescan = vi.fn(async () => rescanned([]));
       const batcher = createVaultChangeBatcher({
         onSynced: vi.fn(),
         rescan,
@@ -153,7 +155,7 @@ describe("createVaultChangeBatcher", () => {
     // Fails if a clock set back since the last rescan holds the root until the clock catches up
     // (an hour here) instead of counting the gap as passed.
     it("does not hold a root when the clock was set back since its last rescan", async () => {
-      const rescan = vi.fn(async () => answer([]));
+      const rescan = vi.fn(async () => rescanned([]));
       const batcher = createVaultChangeBatcher({
         onSynced: vi.fn(),
         rescan,
@@ -173,7 +175,7 @@ describe("createVaultChangeBatcher", () => {
       const rescan = vi
         .fn()
         .mockRejectedValueOnce(new Error("boom"))
-        .mockResolvedValueOnce(answer([]));
+        .mockResolvedValueOnce(rescanned([]));
       const batcher = createVaultChangeBatcher({
         onSynced: vi.fn(),
         rescan,
@@ -197,7 +199,7 @@ describe("createVaultChangeBatcher", () => {
         .mockImplementationOnce(
           () => new Promise((_, reject) => fail.push(reject)),
         )
-        .mockResolvedValue(answer([]));
+        .mockResolvedValue(rescanned([]));
       const batcher = createVaultChangeBatcher({
         onSynced: vi.fn(),
         rescan,
@@ -224,7 +226,7 @@ describe("createVaultChangeBatcher", () => {
           .mockImplementationOnce(
             () => new Promise((_, reject) => fail.push(reject)),
           )
-          .mockResolvedValue(answer([]));
+          .mockResolvedValue(rescanned([]));
         const batcher = createVaultChangeBatcher({
           onSynced: vi.fn(),
           rescan,
@@ -251,7 +253,7 @@ describe("createVaultChangeBatcher", () => {
       const rescan = vi
         .fn()
         .mockRejectedValueOnce(new Error("watch /v again"))
-        .mockResolvedValue(answer([]));
+        .mockResolvedValue(rescanned([]));
       const batcher = createVaultChangeBatcher({
         onSynced: vi.fn(),
         rescan,
@@ -299,7 +301,7 @@ describe("createVaultChangeBatcher", () => {
       const rescan = vi.fn(async () => {
         at.push(Date.now() - start);
         if (at.length <= 2) throw new Error("watch /v again");
-        return answer([]);
+        return rescanned([]);
       });
       const batcher = createVaultChangeBatcher({
         onSynced: vi.fn(),
@@ -314,6 +316,90 @@ describe("createVaultChangeBatcher", () => {
       expect(rescan).toHaveBeenCalledTimes(3);
       await vi.advanceTimersByTimeAsync(1);
       expect(at.at(-1)).toBe(4 * q + VAULT_RESCAN_GAP_MS);
+    });
+
+    // Fails if an answer that asks to be tried again is not, or is not announced first (what did
+    // rebuild would wait for the retry), or goes again with the paths it had instead of whole.
+    it("announces a rescan that asks to be tried again and asks again, whole, after the backoff", async () => {
+      const q = VAULT_SYNC_QUIET_MS;
+      const onSynced = vi.fn();
+      const rescan = vi
+        .fn()
+        .mockResolvedValueOnce(rescanned(["ctx-v"], true))
+        .mockResolvedValue(rescanned([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced,
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      batcher.rescan("/v", ["/v/sub"]);
+      await vi.advanceTimersByTimeAsync(q);
+      expect(rescan).toHaveBeenCalledTimes(1);
+      expect(onSynced).toHaveBeenCalledWith(rescanned(["ctx-v"], true));
+      await vi.advanceTimersByTimeAsync(q - 1);
+      expect(rescan).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rescan).toHaveBeenCalledTimes(2);
+      expect(rescan.mock.calls[1]).toEqual(["/v", undefined]);
+    });
+
+    // Fails if a root whose rescans keep asking to be tried again is retried without end (a
+    // failure Rust cannot tell from a passing one would rebuild the vault every 30 s), or one
+    // time too few or too many.
+    it("stops asking again after the retry limit", async () => {
+      const rescan = vi.fn(async () => rescanned([], true));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(rescan).toHaveBeenCalledTimes(1 + VAULT_RESCAN_RETRY_LIMIT);
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(rescan).toHaveBeenCalledTimes(1 + VAULT_RESCAN_RETRY_LIMIT);
+    });
+
+    // Fails if a new report for a root does not give it the whole retry limit again: a loss
+    // reported while an earlier one was being retried would get only the retries left over (here
+    // the report comes while the second call is out, so it gets one call fewer than the limit).
+    it("gives a root its retries back when the watcher reports a new loss", async () => {
+      const reported: Array<() => void> = [];
+      const rescan = vi.fn(async () => {
+        if (rescan.mock.calls.length === 2)
+          reported.forEach((report) => report());
+        return rescanned([], true);
+      });
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      reported.push(() => batcher.rescan("/v"));
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(rescan).toHaveBeenCalledTimes(1 + 1 + VAULT_RESCAN_RETRY_LIMIT);
+    });
+
+    // Fails if a rescan that goes through does not give the root its retries back: asked again
+    // later, it would give up at the first retry instead of after the limit.
+    it("gives a root its retries back once a rescan goes through", async () => {
+      const retrying = Array.from({ length: VAULT_RESCAN_RETRY_LIMIT }, () =>
+        rescanned([], true),
+      );
+      const answers = [...retrying, rescanned([]), ...retrying, rescanned([])];
+      const rescan = vi.fn(async () => answers.shift() ?? rescanned([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(rescan).toHaveBeenCalledTimes(VAULT_RESCAN_RETRY_LIMIT + 1);
+      batcher.rescan("/v");
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(rescan).toHaveBeenCalledTimes(2 * (VAULT_RESCAN_RETRY_LIMIT + 1));
     });
   });
 });

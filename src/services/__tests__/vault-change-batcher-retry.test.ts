@@ -1,7 +1,7 @@
 // §393 issue 824 — a batch whose call failed goes back into the queue and is sent again after a
 // backoff, and a disposed batcher starts nothing more. What would make each case fail is stated
 // on it.
-import type { IndexSyncAnswer } from "../../ipc/types";
+import type { IndexRescanAnswer, IndexSyncAnswer } from "../../ipc/types";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -14,6 +14,7 @@ import {
   answer,
   createVaultChangeBatcher,
   heldSync,
+  rescanned,
   settle,
 } from "./vault-change-batcher-harness";
 
@@ -148,7 +149,7 @@ describe("createVaultChangeBatcher", () => {
     // backoff (1700 ms), would send it and the failed path then instead of at the retry (2000 ms).
     it("lets no gap timer cut the backoff short", async () => {
       const q = VAULT_SYNC_QUIET_MS;
-      const rescan = vi.fn(async () => answer([]));
+      const rescan = vi.fn(async () => rescanned([]));
       const sync = vi
         .fn()
         .mockRejectedValueOnce(new Error("boom"))
@@ -194,7 +195,7 @@ describe("createVaultChangeBatcher", () => {
     it("clears the retry and the gap timers on dispose", async () => {
       const waiting = createVaultChangeBatcher({
         onSynced: vi.fn(),
-        rescan: vi.fn(async () => answer([])),
+        rescan: vi.fn(async () => rescanned([])),
         sync: vi.fn(async () => answer([])),
       });
       waiting.rescan("/v");
@@ -223,9 +224,9 @@ describe("createVaultChangeBatcher", () => {
     // Fails if a send that was mid-way when the batcher was disposed goes on to its next call:
     // a remounted hook's batcher would then overlap with it.
     it("starts no further call once disposed mid-send", async () => {
-      const held: Array<(a: IndexSyncAnswer) => void> = [];
+      const held: Array<(a: IndexRescanAnswer) => void> = [];
       const rescan = vi.fn(
-        () => new Promise<IndexSyncAnswer>((resolve) => held.push(resolve)),
+        () => new Promise<IndexRescanAnswer>((resolve) => held.push(resolve)),
       );
       const sync = vi.fn(async () => answer([]));
       const batcher = createVaultChangeBatcher({
@@ -239,7 +240,7 @@ describe("createVaultChangeBatcher", () => {
       await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
       expect(rescan).toHaveBeenCalledTimes(1);
       batcher.dispose();
-      held[0](answer([]));
+      held[0](rescanned([]));
       await settle();
       expect(rescan).toHaveBeenCalledTimes(1);
       expect(sync).not.toHaveBeenCalled();
