@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   VAULT_RESCAN_GAP_MS,
   VAULT_SYNC_QUIET_MS,
+  type VaultChangeBatcherOptions,
 } from "../vault-change-batcher";
 import {
   answer,
@@ -44,6 +45,49 @@ describe("createVaultChangeBatcher", () => {
       await settle();
       expect(order).toEqual(["rescan /v", "sync"]);
       expect(onSynced).toHaveBeenCalledWith(answer(["ctx-v"]));
+    });
+
+    // Fails if a root's paths are not passed on, or if a later notice's paths replace the earlier
+    // ones instead of adding to them (`/v/a` would be lost; the order is not compared).
+    it("passes on the paths a root's notices named, added up", async () => {
+      const rescan = vi.fn<VaultChangeBatcherOptions["rescan"]>(async () =>
+        answer([]),
+      );
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      batcher.rescan("/v", ["/v/a"]);
+      batcher.rescan("/v", ["/v/b"]);
+      batcher.rescan("/v", ["/v/a"]);
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      expect(rescan).toHaveBeenCalledTimes(1);
+      const [root, paths] = rescan.mock.calls[0];
+      expect([root, paths && [...paths].sort()]).toEqual([
+        "/v",
+        ["/v/a", "/v/b"],
+      ]);
+    });
+
+    // Fails if a notice that named no path loses to one that named some, in either order: the
+    // root would be read only where the paths say, missing what the whole-root notice stood for.
+    it("reads a root whole once any notice for it named no path, either way round", async () => {
+      const rescan = vi.fn(async () => answer([]));
+      const batcher = createVaultChangeBatcher({
+        onSynced: vi.fn(),
+        rescan,
+        sync: vi.fn(async () => answer([])),
+      });
+      batcher.rescan("/v", ["/v/a"]);
+      batcher.rescan("/v");
+      batcher.rescan("/w");
+      batcher.rescan("/w", ["/w/a"]);
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+      expect(rescan.mock.calls).toEqual([
+        ["/v", undefined],
+        ["/w", undefined],
+      ]);
     });
 
     // Fails if a root asked for again within the gap is rescanned at once (a burst of loss
@@ -140,7 +184,7 @@ describe("createVaultChangeBatcher", () => {
       expect(rescan).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
       expect(rescan).toHaveBeenCalledTimes(2);
-      expect(rescan).toHaveBeenLastCalledWith("/v");
+      expect(rescan).toHaveBeenLastCalledWith("/v", undefined);
     });
 
     // Fails if a failed rescan's backoff runs from when the call went out: one that took longer
@@ -167,6 +211,36 @@ describe("createVaultChangeBatcher", () => {
       expect(rescan).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(rescan).toHaveBeenCalledTimes(2);
+    });
+
+    // Fails if a failed rescan goes back into the queue with the paths it had, alone or merged
+    // with what came for its root while it was out: the root may be back with other contents.
+    it("retries a failed rescan as the whole root, whatever paths it or later notices had", async () => {
+      const q = VAULT_SYNC_QUIET_MS;
+      for (const meanwhile of [undefined, ["/v/b"], null] as const) {
+        const fail: Array<(err: Error) => void> = [];
+        const rescan = vi
+          .fn()
+          .mockImplementationOnce(
+            () => new Promise((_, reject) => fail.push(reject)),
+          )
+          .mockResolvedValue(answer([]));
+        const batcher = createVaultChangeBatcher({
+          onSynced: vi.fn(),
+          rescan,
+          sync: vi.fn(async () => answer([])),
+        });
+        batcher.rescan("/v", ["/v/a"]);
+        await vi.advanceTimersByTimeAsync(q); // out at q
+        if (meanwhile !== null)
+          batcher.rescan("/v", meanwhile && [...meanwhile]);
+        fail[0](new Error("watch /v again"));
+        await settle();
+        await vi.advanceTimersByTimeAsync(q); // the backoff, and any quiet window, end at 2q
+        expect(rescan).toHaveBeenCalledTimes(2);
+        expect(rescan.mock.calls[1]).toEqual(["/v", undefined]);
+        batcher.dispose();
+      }
     });
 
     // Fails if no timer wakes for a root whose backoff ran out while the rest of its send was

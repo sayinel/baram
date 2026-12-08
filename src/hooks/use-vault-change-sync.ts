@@ -2,7 +2,7 @@
 //
 // Hears the same three watcher events as `useFileWatcher` and `useTaskWatcher`, on its own (it
 // shares neither's state), and `file:rescan` (issue 824), which only it hears: the watcher at a
-// root lost events, so that root is read again. Mounted in `useEditorFeatures`, which only the
+// root lost events, so that root is read again, where the notice's paths say when it named them. Mounted in `useEditorFeatures`, which only the
 // main window runs — `AppRoot` routes a file-mode window to `FileEditorLayout` — so one window
 // syncs.
 import { useEffect } from "react";
@@ -42,8 +42,8 @@ export function useVaultChangeSync(): void {
         listen<{ path: string }>("file:changed", hear("changed")),
         listen<{ path: string }>("file:created", hear("created")),
         listen<{ path: string }>("file:deleted", hear("deleted")),
-        listen<{ root: string }>("file:rescan", (event) =>
-          batcher.rescan(event.payload.root),
+        listen<{ paths?: string[]; root: string }>("file:rescan", (event) =>
+          batcher.rescan(event.payload.root, event.payload.paths),
         ),
       ]);
       const fns = results.flatMap((r) =>

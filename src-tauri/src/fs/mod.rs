@@ -1079,11 +1079,11 @@ pub fn start_watching(
 /// issue 824: when the OS drops events — FSEvents `MustScanSubDirs`, an inotify queue overflow,
 /// a Windows buffer overflow — notify sends `EventKind::Other` flagged `Rescan`, with no path on
 /// Linux and Windows and possibly an ancestor of the watch (`/`) on macOS. It becomes ONE
-/// `file:rescan` naming the watch root as `watch_dir` was given it, whatever paths it carries:
-/// what was lost cannot be narrowed, and the index recovers from it by rebuilding
-/// (`commands::index_cmd::rescan_index`). Before this, a rescan notice reached `heard_for`
-/// only through its paths and was answered with nothing, so the changes it stood for never
-/// reached the index. A notify error is logged; it used to be dropped unseen.
+/// `file:rescan` naming the watch root as `watch_dir` was given it (`rescan_payload`), and the
+/// index recovers from it by rebuilding (`commands::index_cmd::rescan_index`). Before this, a
+/// rescan notice reached `heard_for` only through its paths and was answered with nothing, so
+/// the changes it stood for never reached the index. A notify error is logged; it used to be
+/// dropped unseen.
 fn outgoing_for(
     result: notify::Result<Event>,
     root: &str,
@@ -1096,7 +1096,7 @@ fn outgoing_for(
         }
     };
     if event.need_rescan() {
-        return vec![("file:rescan", serde_json::json!({ "root": root }))];
+        return vec![("file:rescan", rescan_payload(&event, root))];
     }
     let mut out = Vec::new();
     for event_path in &event.paths {
@@ -1137,6 +1137,30 @@ fn outgoing_for(
         }
     }
     out
+}
+
+/// issue 824: `file:rescan`'s payload for a rescan notice — the watch root, and the paths the
+/// notice names, when they say where the loss was. `FSEvents.h` (macOS SDK) asks a client that
+/// gets `MustScanSubDirs` to rescan the directory the event names and all its children: events
+/// may have been coalesced there (its example: events in `/Users/jsmith/Music` and
+/// `/Users/jsmith/Pictures` sent as one at `/Users/jsmith`). `rescan_index` then rebuilds only
+/// the indexes such a path can reach, and a `.git/` folder reaches none. `paths` is left out —
+/// the whole root is read again — when the notice names none (inotify, Windows), or when it
+/// says events were dropped: with the `UserDropped` or `KernelDropped` flag `FSEvents.h` asks
+/// for a full scan of every directory the stream monitors. notify spells those two as an `info`
+/// starting `rescan` (`rescan: user dropped`, `rescan: kernel dropped`); any other `info`
+/// (FSEvents' `is: clone`) leaves the paths in.
+fn rescan_payload(event: &Event, root: &str) -> serde_json::Value {
+    let dropped = event.info().is_some_and(|info| info.starts_with("rescan"));
+    if dropped || event.paths.is_empty() {
+        return serde_json::json!({ "root": root });
+    }
+    let paths: Vec<String> = event
+        .paths
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    serde_json::json!({ "root": root, "paths": paths })
 }
 
 /// What the frontend hears about one path of one watcher event.
@@ -2499,18 +2523,49 @@ mod heard_tests {
     }
 
     /// FSEvents may name an ancestor of the watch (`/`) or a folder inside it. Either way the
-    /// root goes out once, never the reported path: what was dropped cannot be narrowed. Fails
-    /// if the notice is fanned out per path or carries the reported path.
+    /// root goes out once, with the paths it named for `rescan_index` to judge. Fails if the
+    /// notice is fanned out per path, or drops its paths (the rescan would rebuild everything
+    /// for a loss under `.git/`).
     #[test]
-    fn a_rescan_notice_with_paths_still_rescans_the_watch_root_once() {
+    fn a_rescan_notice_with_paths_rescans_the_watch_root_once_with_them() {
         let event = Event::new(EventKind::Other)
             .set_flag(Flag::Rescan)
             .add_path("/".into())
             .add_path("/v/sub".into());
         assert_eq!(
             outgoing_for(Ok(event), "/v"),
-            vec![("file:rescan", serde_json::json!({ "root": "/v" }))]
+            vec![(
+                "file:rescan",
+                serde_json::json!({ "root": "/v", "paths": ["/", "/v/sub"] })
+            )]
         );
+    }
+
+    /// A notice that says events were dropped asks for the whole root whatever path it names
+    /// (`FSEvents.h`). Fails if the drop flag is not read (`paths` would go out), or if any
+    /// `info` counts as one: the `is: clone` row keeps its paths.
+    #[test]
+    fn a_dropped_events_notice_rescans_the_whole_root() {
+        for (info, whole) in [
+            ("rescan: user dropped", true),
+            ("rescan: kernel dropped", true),
+            ("is: clone", false),
+        ] {
+            let event = Event::new(EventKind::Other)
+                .set_flag(Flag::Rescan)
+                .set_info(info)
+                .add_path("/v/.git".into());
+            let payload = if whole {
+                serde_json::json!({ "root": "/v" })
+            } else {
+                serde_json::json!({ "root": "/v", "paths": ["/v/.git"] })
+            };
+            assert_eq!(
+                outgoing_for(Ok(event), "/v"),
+                vec![("file:rescan", payload)],
+                "{info}"
+            );
+        }
     }
 
     /// The positive control for the two above: the same `Other` kind without the flag says

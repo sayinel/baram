@@ -13,7 +13,7 @@ async fn a_rescan_brings_in_what_the_lost_events_changed() {
     std::fs::write(dir.path().join("c.md"), "see [[b]]").unwrap();
     std::fs::remove_file(dir.path().join("a.md")).unwrap();
 
-    let answer = rescan_index_inner(&state, &ctx, &root).await.unwrap();
+    let answer = rescan_index_inner(&state, &ctx, &root, None).await.unwrap();
 
     assert_eq!(answer.contexts, vec!["ctx-a"]);
     assert!(answer.links_changed);
@@ -39,7 +39,7 @@ async fn a_rescan_of_a_vault_root_rebuilds_its_nested_registration_too() {
     refresh_index_inner(&state, &ctx, &inner).await.unwrap();
     std::fs::write(dir.path().join("sub/n.md"), "see [[keep]]").unwrap();
 
-    let answer = rescan_index_inner(&state, &ctx, &root).await.unwrap();
+    let answer = rescan_index_inner(&state, &ctx, &root, None).await.unwrap();
 
     assert_eq!(answer.contexts, vec!["ctx-a", "ctx-inner"]);
     let n = at(&inner, &["n.md"]);
@@ -57,7 +57,7 @@ async fn a_rescan_of_a_folder_inside_a_vault_rebuilds_that_vault() {
     std::fs::create_dir(dir.path().join("sub")).unwrap();
     std::fs::write(dir.path().join("sub/n.md"), "see [[b]]").unwrap();
 
-    let answer = rescan_index_inner(&state, &ctx, &at(&root, &["sub"]))
+    let answer = rescan_index_inner(&state, &ctx, &at(&root, &["sub"]), None)
         .await
         .unwrap();
 
@@ -74,7 +74,7 @@ async fn a_context_with_no_live_index_is_left_to_its_next_build() {
     let (_dir, root) = vault_with_a_link(&ctx, "ctx-a", true).await;
     let state = LinkIndexState::new();
 
-    let answer = rescan_index_inner(&state, &ctx, &root).await.unwrap();
+    let answer = rescan_index_inner(&state, &ctx, &root, None).await.unwrap();
 
     assert!(answer.contexts.is_empty());
     assert!(!answer.links_changed);
@@ -98,7 +98,7 @@ async fn a_build_that_read_before_the_loss_does_not_answer_the_rescan() {
     std::fs::write(dir.path().join("c.md"), "see [[b]]").unwrap();
 
     let mut task = std::task::Context::from_waker(futures::task::noop_waker_ref());
-    let mut rescan = Box::pin(rescan_index_inner(&state, &ctx, &root));
+    let mut rescan = Box::pin(rescan_index_inner(&state, &ctx, &root, None));
     // Past the first build-lock wait, parked on the map lock in `build_root`.
     let slots = state.hold_slots().await;
     assert!(rescan.as_mut().poll(&mut task).is_pending());
@@ -135,7 +135,7 @@ async fn a_first_build_still_reading_is_rebuilt_over_once_it_publishes() {
     let lock = state.build_lock(&root).await;
     let held = lock.lock().await;
 
-    let (answer, ()) = tokio::join!(rescan_index_inner(&state, &ctx, &root), async {
+    let (answer, ()) = tokio::join!(rescan_index_inner(&state, &ctx, &root, None), async {
         publish_built_index(&state, &root, token, stale, stats)
             .await
             .unwrap();
@@ -148,4 +148,122 @@ async fn a_first_build_still_reading_is_rebuilt_over_once_it_publishes() {
         sources_of(&state, &ctx, &b).await,
         vec![at(&root, &["a.md"]), at(&root, &["c.md"])]
     );
+}
+
+/// A loss named under a folder the vault's walks skip (`.git/`) reaches no index: the rescan
+/// rebuilds nothing. Fails if a path under a context's root rebuilds it whether or not its walks
+/// go there (c.md would come in).
+#[tokio::test]
+async fn a_loss_named_under_a_skipped_folder_rebuilds_nothing() {
+    let ctx = ContextManager::new();
+    let (dir, root, state) = built(&ctx, &[(".git/objects/x", "x")]).await;
+    std::fs::write(dir.path().join("c.md"), "see [[b]]").unwrap();
+    let paths = [at(&root, &[".git", "objects"])];
+
+    let answer = rescan_index_inner(&state, &ctx, &root, Some(&paths[..]))
+        .await
+        .unwrap();
+
+    assert!(answer.contexts.is_empty());
+    assert!(!knows(&state, &root, &at(&root, &["c.md"])).await);
+}
+
+/// The positive half of the one above: a loss named under a folder the walks enter rebuilds the
+/// vault. Fails if a path under a context's root does not reach it.
+#[tokio::test]
+async fn a_loss_named_under_a_walked_folder_rebuilds_the_vault() {
+    let ctx = ContextManager::new();
+    let (dir, root, state) = built(&ctx, &[("sub/keep.md", "x")]).await;
+    std::fs::write(dir.path().join("sub/c.md"), "see [[b]]").unwrap();
+    let paths = [at(&root, &["sub"])];
+
+    let answer = rescan_index_inner(&state, &ctx, &root, Some(&paths[..]))
+        .await
+        .unwrap();
+
+    assert_eq!(answer.contexts, vec!["ctx-a"]);
+    assert!(knows(&state, &root, &at(&root, &["sub", "c.md"])).await);
+}
+
+/// A registration inside a folder the vault skips (`/v/.hidden/notes`) has an index of its own.
+/// A loss named in it rebuilds that registration and not the vault around it, whose walks skip
+/// `.hidden`; one named at `.hidden`, above it, rebuilds it too. Fails if the vault is rebuilt
+/// for a path its walks skip, if a path under a registration does not reach it (first row), or
+/// if a path above a registration does not (second row).
+#[tokio::test]
+async fn a_loss_named_in_or_above_a_hidden_registration_rebuilds_only_it() {
+    for named in [&[".hidden", "notes", "n.md"][..], &[".hidden"][..]] {
+        let ctx = ContextManager::new();
+        let (dir, root, state) = built(&ctx, &[(".hidden/notes/keep.md", "x")]).await;
+        let inner = at(&root, &[".hidden", "notes"]);
+        ctx.add(info("ctx-inner", &inner, ContextType::Folder))
+            .await
+            .unwrap();
+        refresh_index_inner(&state, &ctx, &inner).await.unwrap();
+        std::fs::write(dir.path().join(".hidden/notes/n.md"), "see [[keep]]").unwrap();
+        let paths = [at(&root, named)];
+
+        let answer = rescan_index_inner(&state, &ctx, &root, Some(&paths[..]))
+            .await
+            .unwrap();
+
+        assert_eq!(answer.contexts, vec!["ctx-inner"], "{named:?}");
+        assert!(
+            knows(&state, &inner, &at(&inner, &["n.md"])).await,
+            "{named:?}"
+        );
+    }
+}
+
+/// A path outside the watch root as spelled says nothing about where the loss was, nor does one
+/// with a `..` part, nor an empty list: every overlapping context is rebuilt. Each row but the
+/// last names such a path next to a skipped one, or as a skipped one. Fails if a path outside
+/// the root is passed over or kept (only `.git` would be left, which reaches nothing), if the
+/// `..` row is judged as written (`.git/../sub` lies under `.git`, which the vault skips), or if
+/// an empty list rebuilds nothing.
+#[tokio::test]
+async fn a_loss_named_nowhere_usable_rebuilds_everything() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = elsewhere.path().to_str().unwrap().to_string();
+    for row in ["outside", "dot-dot", "empty"] {
+        let ctx = ContextManager::new();
+        let (dir, root, state) = built(&ctx, &[(".git/x", "x"), ("sub/keep.md", "x")]).await;
+        std::fs::write(dir.path().join("c.md"), "see [[b]]").unwrap();
+        let paths = match row {
+            "outside" => vec![elsewhere.clone(), at(&root, &[".git"])],
+            "dot-dot" => vec![at(&root, &[".git", "..", "sub"])],
+            _ => Vec::new(),
+        };
+
+        let answer = rescan_index_inner(&state, &ctx, &root, Some(&paths))
+            .await
+            .unwrap();
+
+        assert_eq!(answer.contexts, vec!["ctx-a"], "{row}");
+        assert!(knows(&state, &root, &at(&root, &["c.md"])).await, "{row}");
+    }
+}
+
+/// A folder the notice named may have become a link since — here to a hidden folder the vault
+/// skips. The path is judged as it lies under the watch root, not by where it resolves now, so
+/// the vault whose notes were in that folder is rebuilt and they leave the index. Fails if the
+/// reported path is resolved (it would lie under `.archive` and reach nothing).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_loss_named_at_a_folder_that_became_a_link_rebuilds_the_vault() {
+    let ctx = ContextManager::new();
+    let (dir, root, state) = built(&ctx, &[("notes/n.md", "see [[b]]")]).await;
+    let n = at(&root, &["notes", "n.md"]);
+    assert!(knows(&state, &root, &n).await);
+    std::fs::remove_dir_all(dir.path().join("notes")).unwrap();
+    std::fs::create_dir(dir.path().join(".archive")).unwrap();
+    std::os::unix::fs::symlink(dir.path().join(".archive"), dir.path().join("notes")).unwrap();
+    let paths = [at(&root, &["notes"])];
+
+    let answer = rescan_index_inner(&state, &ctx, &root, Some(&paths[..]))
+        .await
+        .unwrap();
+
+    assert_eq!(answer.contexts, vec!["ctx-a"]);
+    assert!(!knows(&state, &root, &n).await);
 }

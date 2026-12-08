@@ -58,19 +58,23 @@ pub async fn update_file_index(
 
 /// issue 824 Recover the link index after the watcher at `root` lost events (`file:rescan`):
 /// watch `root` again (`fs_cmd::rewatch`), then rebuild every index it could have fed
-/// (`rescan_index_inner`). The watch comes first — inotify gives a folder created during a queue
-/// overflow no watch, and a Windows watch can end after one — so the rebuild reads a tree whose
-/// later changes are heard again; if it fails, nothing is rebuilt and the error goes back for
-/// the batcher to retry. Answers like `sync_index_paths`, for `useVaultChangeSync` to announce.
+/// (`rescan_index_inner`), or, when the notice named `paths`, every index they can reach. The
+/// watch comes first — inotify gives a folder created during a queue overflow no watch, and a
+/// Windows watch can end after one — so the rebuild reads a tree whose later changes are heard
+/// again; if it fails, nothing is rebuilt and the error goes back for the batcher to retry. A
+/// notice with paths comes from FSEvents, where watching the same path again changes nothing
+/// (`rewatch`), so one that reaches no index costs no more than that. Answers like
+/// `sync_index_paths`, for `useVaultChangeSync` to announce.
 #[tauri::command]
 pub async fn rescan_index(
     root: String,
+    paths: Option<Vec<String>>,
     watcher_state: State<'_, crate::WatcherState>,
     state: State<'_, LinkIndexState>,
     ctx_mgr: State<'_, ContextManager>,
 ) -> Result<SyncAnswer, String> {
     crate::commands::fs_cmd::rewatch(&root, watcher_state.inner())?;
-    rescan_index_inner(&state, &ctx_mgr, &root).await
+    rescan_index_inner(&state, &ctx_mgr, &root, paths.as_deref()).await
 }
 
 /// §393 Bring the link index up to date with paths the file watcher reported, and say which

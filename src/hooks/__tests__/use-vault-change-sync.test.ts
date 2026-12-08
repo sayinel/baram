@@ -244,9 +244,32 @@ describe("useVaultChangeSync", () => {
       stop();
     }
     expect(rescanIndex).toHaveBeenCalledTimes(1);
-    expect(rescanIndex).toHaveBeenCalledWith("/v");
+    expect(rescanIndex).toHaveBeenCalledWith("/v", undefined);
     expect(syncIndexPaths).not.toHaveBeenCalled();
     expect(published).toEqual(["ctx-1"]);
+  });
+
+  // issue 824: a notice that named where the loss was (FSEvents) carries those paths. Fails if the
+  // hook does not hand them to the batcher: `rescanIndex` would read the whole root.
+  it("passes on the paths a rescan notice named", async () => {
+    rescanIndex.mockResolvedValue({
+      contexts: [],
+      linksChanged: false,
+      notes: [],
+      treeChanged: false,
+    });
+    renderHook(() => useVaultChangeSync());
+    await flush();
+    act(() => {
+      handlers.get("file:rescan")?.({
+        payload: { paths: ["/v/.git"], root: "/v" },
+      });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VAULT_SYNC_QUIET_MS);
+    });
+    await flush();
+    expect(rescanIndex).toHaveBeenCalledWith("/v", ["/v/.git"]);
   });
 
   it("unlistens the registrations that succeeded when one listen rejects", async () => {

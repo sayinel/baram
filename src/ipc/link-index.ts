@@ -71,10 +71,17 @@ export async function updateFileIndex(filePath: string): Promise<void> {
 
 /**
  * issue 824 The watcher at `root` lost events: watch `root` again on that watcher and rebuild
- * every link index it could have fed. Answers like `syncIndexPaths`, naming the contexts rebuilt.
+ * every link index it could have fed, or only those `paths` can reach when the notice named them.
+ * Answers like `syncIndexPaths`, naming the contexts rebuilt.
  */
-export async function rescanIndex(root: string): Promise<IndexSyncAnswer> {
-  return invoke<IndexSyncAnswer>("rescan_index", { root });
+export async function rescanIndex(
+  root: string,
+  paths?: string[],
+): Promise<IndexSyncAnswer> {
+  return invoke<IndexSyncAnswer>("rescan_index", {
+    paths: paths ?? null,
+    root,
+  });
 }
 
 /**

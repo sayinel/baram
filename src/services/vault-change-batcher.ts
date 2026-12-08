@@ -9,11 +9,13 @@
 // `onSynced` runs only after `sync` resolved — what lets a listener read the index on hearing — and
 // only for an answer that names a context; the batcher reads nothing else of the answer.
 //
-// issue 824: a watcher that lost events (`file:rescan`) asks for its whole root to be read again
-// (`rescan`). Roots are kept as a set, go out in the same serial sends as paths and before them,
-// and one root is rescanned at most once per `rescanGapMs`: a rescan rebuilds every index the
-// watcher fed, and an OS under load can report losses in bursts. A root that comes again within
-// the gap waits for its end.
+// issue 824: a watcher that lost events (`file:rescan`) asks for its root to be read again
+// (`rescan`), where the notice's paths say when it named them (FSEvents), or as a whole. Each root
+// is kept with the paths its notices named, added up, or as a whole once any notice for it named
+// none: a whole root wins every merge, either way round. Roots go out in the same serial sends as
+// paths and before them, and one root is rescanned at most once per `rescanGapMs`: a rescan can
+// rebuild every index the watcher fed, and an OS under load can report losses in bursts. A root
+// that comes again within the gap waits for its end.
 //
 // A failed call is not dropped. A failed sync puts its paths back into the queue, merged with
 // what arrived since as `touch` merges, and the next send waits `quietMs`, doubling per failure up
@@ -24,10 +26,13 @@
 // itself fails (`sync_index_paths` answers every path, skipping what it cannot read), so the
 // queue grows only while the IPC is down, by one entry per distinct path.
 //
-// A root whose rescan failed goes back into the queue too, on a backoff of its own by the same
-// rule, and the paths keep their timing. `rescan_index` also fails when it cannot watch the root
-// again, which can last (a root that is gone, Linux's limit on watches); on the paths' backoff,
-// such a root would hold every path sync up to `VAULT_SYNC_RETRY_MAX_MS` for as long as it fails.
+// A root whose rescan failed goes back into the queue too, as a whole: the call fails when the
+// root could not be watched again (it went, or the OS refused) or the IPC failed, and a root that
+// went may be back with other contents, which the paths named before do not describe. It waits a
+// backoff of its own by the same rule, and the paths keep their timing.
+// `rescan_index` also fails when it cannot watch the root again, which can last (a root that is
+// gone, Linux's limit on watches); on the paths' backoff, such a root would hold every path sync
+// up to `VAULT_SYNC_RETRY_MAX_MS` for as long as it fails.
 import type { IndexSyncAnswer, IndexSyncPath } from "../ipc/types";
 
 import { logger } from "../utils/logger";
@@ -39,8 +44,11 @@ export const VAULT_RESCAN_GAP_MS = 10_000;
 
 export interface VaultChangeBatcher {
   dispose(): void;
-  /** issue 824 The watcher at `root` lost events: read the whole root again. */
-  rescan(root: string): void;
+  /**
+   * issue 824 The watcher at `root` lost events: read it again where `paths` say, or the whole
+   * root when the notice named none.
+   */
+  rescan(root: string, paths?: string[]): void;
   touch(path: string, kind: VaultEventKind): void;
 }
 
@@ -53,7 +61,7 @@ export interface VaultChangeBatcherOptions {
    */
   onSynced: (answer: IndexSyncAnswer) => void;
   quietMs?: number;
-  rescan: (root: string) => Promise<IndexSyncAnswer>;
+  rescan: (root: string, paths?: string[]) => Promise<IndexSyncAnswer>;
   rescanGapMs?: number;
   sync: (paths: IndexSyncPath[]) => Promise<IndexSyncAnswer>;
 }
@@ -68,8 +76,8 @@ export function createVaultChangeBatcher(
   const rescanGapMs = options.rescanGapMs ?? VAULT_RESCAN_GAP_MS;
   /** Path → whether every event for it so far was `file:changed`. */
   let pending = new Map<string, boolean>();
-  /** Watch roots to read again. */
-  const rescans = new Set<string>();
+  /** Watch root to read again → the paths its notices named, or `null` for the whole root. */
+  const rescans = new Map<string, null | Set<string>>();
   /** Root → when its last rescan went out, or failed (`Date.now()`). */
   const rescannedAt = new Map<string, number>();
   /** Root → its rescans that failed in a row; while there are any, it waits their backoff. */
@@ -136,11 +144,26 @@ export function createVaultChangeBatcher(
     return Math.max(0, last + wait - now);
   };
 
-  /** The queued roots whose gap has ended, taken out of the queue. */
-  const takeDueRescans = (now: number): string[] => {
-    const roots = [...rescans].filter((root) => gapLeft(root, now) === 0);
-    roots.forEach((root) => rescans.delete(root));
-    return roots;
+  /**
+   * Queue `root` with `paths` (`null`: the whole root). Paths add up, into the queued set itself;
+   * a whole root stays whole, and makes a root queued with paths whole.
+   */
+  const queueRescan = (root: string, paths: null | ReadonlySet<string>) => {
+    const queued = rescans.get(root);
+    if (paths === null || queued === null) {
+      rescans.set(root, null);
+    } else if (queued === undefined) {
+      rescans.set(root, new Set(paths));
+    } else {
+      paths.forEach((path) => queued.add(path));
+    }
+  };
+
+  /** The queued roots whose gap has ended, with their paths, taken out of the queue. */
+  const takeDueRescans = (now: number) => {
+    const due = [...rescans].filter(([root]) => gapLeft(root, now) === 0);
+    due.forEach(([root]) => rescans.delete(root));
+    return due;
   };
 
   /**
@@ -155,7 +178,7 @@ export function createVaultChangeBatcher(
     gapTimer = null;
     const now = Date.now();
     const quiet = quietTimer !== null;
-    const waits = [...rescans]
+    const waits = [...rescans.keys()]
       .map((root) => gapLeft(root, now))
       .filter((wait) => wait > 0 || !quiet);
     if (waits.length === 0) return;
@@ -181,17 +204,19 @@ export function createVaultChangeBatcher(
     pending = new Map();
     syncing = true;
     let failed = false;
-    for (const root of roots) {
+    for (const [root, paths] of roots) {
       // A batcher disposed while an earlier call was out starts no further call.
       if (disposed) break;
       rescannedAt.set(root, Date.now());
       try {
-        deliver(await options.rescan(root));
+        deliver(
+          await options.rescan(root, paths === null ? undefined : [...paths]),
+        );
         rescanFailures.delete(root);
       } catch (err) {
         // Only this root backs off (`gapLeft`); the send does not count as failed.
         logger.warn("[vault-sync] rescan_index failed; will retry", err);
-        rescans.add(root);
+        queueRescan(root, null);
         rescannedAt.set(root, Date.now());
         rescanFailures.set(root, (rescanFailures.get(root) ?? 0) + 1);
       }
@@ -255,9 +280,9 @@ export function createVaultChangeBatcher(
       pending.clear();
       rescans.clear();
     },
-    rescan(root) {
+    rescan(root, paths) {
       if (disposed) return;
-      rescans.add(root);
+      queueRescan(root, paths === undefined ? null : new Set(paths));
       schedule();
     },
     touch(path, kind) {
