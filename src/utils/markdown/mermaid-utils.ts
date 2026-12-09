@@ -241,9 +241,9 @@ export function forceSvgLabels(code: string): string {
  *
  * A diagram is content. It should not change colour because the chrome did.
  *
- * The editor draws this palette in mermaid's `neo` look with a shadow under
- * each box (`mermaidEditorAppearance`, spec 0083); the PNG / Pandoc path draws
- * it classic, without the shadow (D1).
+ * The editor draws this palette in mermaid's `neo` look, with a soft shadow
+ * where mermaid 11.17.2 shades (`mermaidEditorAppearance`, spec 0083 §5); the
+ * PNG / Pandoc path draws it classic, without the shadow (D1).
  */
 export const MERMAID_THEME = "base";
 
@@ -440,17 +440,24 @@ export interface MermaidEditorAppearance {
 
 /**
  * The editor's look: mermaid's `neo` shapes, solid blue borders, and a soft
- * shadow under each box (spec 0083). Only the editor path uses it — the PNG /
- * Pandoc path stays classic (D1): `flattenSvgStyles` drops `filter`, so no
- * shadow would reach a PNG anyway.
+ * shadow under the boxes of the diagram types mermaid 11.17.2 shades. Of
+ * Baram's eleven templates (spec 0083 §5), sequence, timeline, gantt, pie and
+ * journey show none, and gitgraph shades only its branch labels.
+ *
+ * Only the editor path uses it — the PNG / Pandoc path stays classic (D1).
+ * `flattenSvgStyles` carries no shadow from a `<style>` rule into a PNG: it
+ * drops `<style>`, and `filter` is not in its `STYLE_PROPS`. But it keeps
+ * attributes and inline styles, and neo puts its shadow in both — a `filter`
+ * attribute on sequence actors, which blurs their borders in a PNG (spec 0083
+ * §2), and an inline `filter` on gitgraph branch labels.
  *
  * The shadow is a reference to the filter `withMermaidShadowFilter` puts in the
  * same SVG, not mermaid's own CSS `drop-shadow()`: WKWebView (measured on macOS
  * 26.6.2) computes a CSS filter function on an SVG child but does not paint it,
  * while it paints an SVG `<filter>` reference (spec 0083 §2). The id is the
- * diagram's own, so a diagram never borrows another diagram's filter — which
- * holds only while each render reads the config it was started with
- * (`renderMermaidSvg`).
+ * diagram's own, so this shadow does not point at another diagram's filter —
+ * as long as each render reads the config it was started with
+ * (`renderMermaidSvg`) and the document sets no `dropShadow` of its own.
  */
 export function mermaidEditorAppearance(
   diagramId: string,
@@ -467,11 +474,11 @@ export function mermaidEditorAppearance(
 }
 
 /**
- * `svg` with the filter `mermaidEditorAppearance(diagramId)` points at, as the
- * root's first child. The values are mermaid's default shadow,
- * `drop-shadow(1px 2px 2px rgba(185,185,185,1))`, as an SVG filter (spec 0083
- * D3). Call it on mermaid's output, before sanitizing, so the sanitizer judges
- * the filter like the rest of the markup.
+ * `svg` with the filter `mermaidEditorAppearance(diagramId)` points at, in a
+ * `<defs>` that becomes the root's first child. The values are mermaid's
+ * default shadow, `drop-shadow(1px 2px 2px rgba(185,185,185,1))`, as an SVG
+ * filter (spec 0083 D3). Call it on mermaid's output, before sanitizing, so
+ * the sanitizer judges the filter like the rest of the markup.
  */
 export function withMermaidShadowFilter(
   svg: string,

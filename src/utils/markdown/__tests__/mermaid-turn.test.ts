@@ -10,7 +10,8 @@
 // a class diagram pointed their shadow at an ER diagram's filter, and the class
 // diagram's boxes were not drawn until that diagram reached the page.
 //
-// The mock below models exactly those three facts, and nothing else.
+// The mock below models those three facts, and a render that rejects when its
+// source contains "FAIL".
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 

@@ -1,5 +1,9 @@
 // §5.5 Mermaid — the one module in the app that loads mermaid and renders with
-// it (`mermaid-turn.test.ts` scans src/ and fails on a second one).
+// it. `mermaid-turn.test.ts` fails on a second file under src/ that loads it,
+// as far as its scan sees: `import("mermaid")` and value imports
+// `import … from "mermaid"`. It does not see `export … from`, `mermaid/…`
+// subpaths or a computed specifier, and it strips comments as text, so a `/*`
+// inside a string can hide code from it.
 //
 // mermaid 11.17.2 keeps ONE global config. `initialize` replaces it at once,
 // while `render` joins mermaid's own queue, reads the config when the queued
