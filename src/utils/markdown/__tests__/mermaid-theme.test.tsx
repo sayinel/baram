@@ -57,7 +57,9 @@ import {
   MERMAID_PALETTE_TOKENS,
   MERMAID_THEME,
   MERMAID_THEME_VARIABLES,
+  mermaidEditorAppearance,
   renderMermaidRasterSvg,
+  withMermaidShadowFilter,
 } from "../mermaid-utils";
 
 const editors: Editor[] = [];
@@ -198,7 +200,59 @@ describe("MERMAID_THEME / MERMAID_THEME_VARIABLES", () => {
   });
 });
 
+describe("the editor's appearance (spec 0083)", () => {
+  it("draws neo with solid borders and a shadow that points into the diagram", () => {
+    const { look, theme, themeVariables } =
+      mermaidEditorAppearance("mermaid-x");
+    expect(look).toBe("neo");
+    expect(theme).toBe(MERMAID_THEME);
+    // ‼️ The boolean, not the string: "false" leaves the gradient border on (D2).
+    expect(themeVariables.useGradient).toBe(false);
+    expect(themeVariables.dropShadow).toBe("url(#mermaid-x-shadow)");
+    for (const [name, value] of Object.entries(MERMAID_THEME_VARIABLES)) {
+      expect(`${name}=${String(themeVariables[name])}`).toBe(
+        `${name}=${value}`,
+      );
+    }
+    expect(Object.keys(themeVariables).sort()).toEqual(
+      [
+        ...Object.keys(MERMAID_THEME_VARIABLES),
+        "dropShadow",
+        "useGradient",
+      ].sort(),
+    );
+  });
+
+  it("puts the shadow filter first inside the root svg", () => {
+    expect(
+      withMermaidShadowFilter(
+        '<svg id="m" viewBox="0 0 10 10"><g></g></svg>',
+        "m",
+      ),
+    ).toBe(
+      '<svg id="m" viewBox="0 0 10 10"><defs><filter id="m-shadow" x="-20%" y="-20%" width="150%" height="150%" color-interpolation-filters="sRGB"><feDropShadow dx="1" dy="2" stdDeviation="2" flood-color="rgb(185,185,185)" flood-opacity="1"/></filter></defs><g></g></svg>',
+    );
+  });
+
+  it("leaves markup with no svg root alone", () => {
+    expect(withMermaidShadowFilter("", "m")).toBe("");
+    expect(withMermaidShadowFilter("<p>x</p>", "m")).toBe("<p>x</p>");
+  });
+});
+
 describe("the PNG / Pandoc raster path", () => {
+  it("draws the classic look, with no shadow (spec 0083 D1)", async () => {
+    await renderMermaidRasterSvg("flowchart LR\n A --> B");
+    // Premise: there is a call to look at.
+    expect(initialize).toHaveBeenCalled();
+    for (const [config] of initialize.mock.calls as [
+      { look?: string; themeVariables?: unknown },
+    ][]) {
+      expect(config.look).toBeUndefined();
+      expect(config.themeVariables).toBe(MERMAID_THEME_VARIABLES);
+    }
+  });
+
   it("uses the fixed theme under a dark app theme", async () => {
     document.documentElement.dataset.theme = "dark";
     await renderMermaidRasterSvg("flowchart LR\n A --> B");
@@ -223,7 +277,7 @@ describe("the PNG / Pandoc raster path", () => {
 });
 
 describe("the live NodeView path", () => {
-  it("uses the fixed theme under a dark app theme", async () => {
+  it("uses the fixed theme, the neo look and the shadow filter under a dark app theme", async () => {
     document.documentElement.dataset.theme = "dark";
     const editor = new Editor({
       content: "<p>seed</p>",
@@ -255,5 +309,49 @@ describe("the live NodeView path", () => {
     expect(renderSvg).toHaveBeenCalled();
     expect(initialize).toHaveBeenCalled();
     expect(themesUsed()).toEqual([MERMAID_THEME]);
+
+    // The render that drew this block, and the config it was started with.
+    const id = (renderSvg.mock.calls as [string][])
+      .map(([callId]) => callId)
+      .filter((callId) => !callId.startsWith("mermaid-png-"))
+      .at(-1);
+    expect(id).toBeDefined();
+    const config = (
+      initialize.mock.calls as [
+        { look?: string; themeVariables?: Record<string, unknown> },
+      ][]
+    ).at(-1)?.[0];
+    expect(config?.look).toBe("neo");
+    expect(config?.themeVariables?.useGradient).toBe(false);
+    expect(config?.themeVariables?.dropShadow).toBe(`url(#${id}-shadow)`);
+
+    // …and the filter it points at is in the block, past the real sanitizer.
+    // (jsdom has no CSS.escape; the id is a UUID, so an attribute selector is safe.)
+    const filter = editor.view.dom.querySelector(`[id="${id}-shadow"]`);
+    expect(filter?.tagName.toLowerCase()).toBe("filter");
+    expect(
+      ["x", "y", "width", "height", "color-interpolation-filters"].map(
+        (name) => `${name}=${filter?.getAttribute(name)}`,
+      ),
+    ).toEqual([
+      "x=-20%",
+      "y=-20%",
+      "width=150%",
+      "height=150%",
+      "color-interpolation-filters=sRGB",
+    ]);
+    const shadow = filter?.firstElementChild;
+    expect(shadow?.tagName.toLowerCase()).toBe("fedropshadow");
+    expect(
+      ["dx", "dy", "stdDeviation", "flood-color", "flood-opacity"].map(
+        (name) => `${name}=${shadow?.getAttribute(name)}`,
+      ),
+    ).toEqual([
+      "dx=1",
+      "dy=2",
+      "stdDeviation=2",
+      "flood-color=rgb(185,185,185)",
+      "flood-opacity=1",
+    ]);
   });
 });
