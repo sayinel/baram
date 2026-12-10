@@ -1,5 +1,6 @@
 // §50 Mermaid diagram utilities — copy, templates, type detection
 import { onSolidForeground } from "../color-contrast";
+import { renderMermaidSvg } from "./mermaid-turn";
 import { copySvgAsPng, downloadSvgAsPng } from "./svg-export";
 import { copySvgSource, sanitizeSvg } from "./svg-utils";
 
@@ -239,6 +240,10 @@ export function forceSvgLabels(code: string): string {
  *     explicit-dark rendered dark — two dark editors, two palettes.
  *
  * A diagram is content. It should not change colour because the chrome did.
+ *
+ * The editor draws this palette in mermaid's `neo` look, with a soft shadow
+ * where mermaid 11.17.2 shades (`mermaidEditorAppearance`, spec 0083 §5); the
+ * PNG / Pandoc path draws it classic, without the shadow (D1).
  */
 export const MERMAID_THEME = "base";
 
@@ -415,6 +420,77 @@ export const MERMAID_PALETTE_TOKENS: Record<string, string> = {
   "--color-text-secondary": TEXT_2,
 };
 
+/** What the editor hands `mermaid.initialize` for one diagram (spec 0083). */
+export interface MermaidEditorAppearance {
+  look: "neo";
+  theme: typeof MERMAID_THEME;
+  /**
+   * ‼️ `useGradient` is the boolean `false`, typed as the literal: mermaid
+   * 11.17.2 reads the string `"false"` as on and draws the neo borders as a
+   * blue → grey gradient (spec 0083 D2). `MERMAID_THEME_VARIABLES` is
+   * `Record<string, string>`, so without this type the string would compile.
+   */
+  themeVariables: Readonly<
+    Record<string, boolean | string> & {
+      dropShadow: string;
+      useGradient: false;
+    }
+  >;
+}
+
+/**
+ * The editor's look: mermaid's `neo` shapes, solid blue borders, and a soft
+ * shadow under the boxes of the diagram types mermaid 11.17.2 shades. Of
+ * Baram's eleven templates (spec 0083 §5), sequence, timeline, gantt, pie and
+ * journey show none, and gitgraph shades only its branch labels.
+ *
+ * Only the editor path uses it — the PNG / Pandoc path stays classic (D1).
+ * `flattenSvgStyles` carries no shadow from a `<style>` rule into a PNG: it
+ * drops `<style>`, and `filter` is not in its `STYLE_PROPS`. But it keeps
+ * attributes and inline styles, and neo puts its shadow in both — a `filter`
+ * attribute on sequence actors, which blurs their borders in a PNG (spec 0083
+ * §2), and an inline `filter` on gitgraph branch labels.
+ *
+ * The shadow is a reference to the filter `withMermaidShadowFilter` puts in the
+ * same SVG, not mermaid's own CSS `drop-shadow()`: WKWebView (measured on macOS
+ * 26.6.2) computes a CSS filter function on an SVG child but does not paint it,
+ * while it paints an SVG `<filter>` reference (spec 0083 §2). The id is the
+ * diagram's own, so this shadow does not point at another diagram's filter —
+ * as long as each render reads the config it was started with
+ * (`renderMermaidSvg`) and the document sets no `dropShadow` of its own.
+ */
+export function mermaidEditorAppearance(
+  diagramId: string,
+): MermaidEditorAppearance {
+  return {
+    look: "neo",
+    theme: MERMAID_THEME,
+    themeVariables: {
+      ...MERMAID_THEME_VARIABLES,
+      dropShadow: `url(#${diagramId}-shadow)`,
+      useGradient: false,
+    },
+  };
+}
+
+/**
+ * `svg` with the filter `mermaidEditorAppearance(diagramId)` points at, in a
+ * `<defs>` that becomes the root's first child. The values are mermaid's
+ * default shadow, `drop-shadow(1px 2px 2px rgba(185,185,185,1))`, as an SVG
+ * filter (spec 0083 D3). Call it on mermaid's output, before sanitizing, so
+ * the sanitizer judges the filter like the rest of the markup.
+ */
+export function withMermaidShadowFilter(
+  svg: string,
+  diagramId: string,
+): string {
+  return svg.replace(
+    /<svg\b[^>]*>/i,
+    (open) =>
+      `${open}<defs><filter id="${diagramId}-shadow" x="-20%" y="-20%" width="150%" height="150%" color-interpolation-filters="sRGB"><feDropShadow dx="1" dy="2" stdDeviation="2" flood-color="rgb(185,185,185)" flood-opacity="1"/></filter></defs>`,
+  );
+}
+
 /**
  * Render Mermaid source to an SVG string that uses SVG `<text>` labels (not HTML
  * `<foreignObject>`) so it survives PNG rasterization in WKWebView. `<br>` still
@@ -422,8 +498,8 @@ export const MERMAID_PALETTE_TOKENS: Record<string, string> = {
  * in SVG-label mode. Shared by the copy-as-PNG and download-PNG paths.
  */
 export async function renderMermaidRasterSvg(code: string): Promise<string> {
-  const mermaid = (await import("mermaid")).default;
-  mermaid.initialize({
+  const id = `mermaid-png-${crypto.randomUUID()}`;
+  const config = {
     startOnLoad: false,
     theme: MERMAID_THEME,
     themeVariables: MERMAID_THEME_VARIABLES,
@@ -433,8 +509,7 @@ export async function renderMermaidRasterSvg(code: string): Promise<string> {
     // re-enable HTML labels and override this initialize() config.
     htmlLabels: false,
     flowchart: { htmlLabels: false },
-  });
-  const id = `mermaid-png-${crypto.randomUUID()}`;
-  const { svg } = await mermaid.render(id, forceSvgLabels(code));
+  } as const;
+  const svg = await renderMermaidSvg(config, id, forceSvgLabels(code));
   return sanitizeMermaidSvg(svg);
 }

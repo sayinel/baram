@@ -372,6 +372,54 @@ describe("what the exported page actually looks like", () => {
     });
   });
 
+  describe("a Mermaid diagram's shadow", () => {
+    /** The sheet's style rules for `selector`: those inside a `@media print` block when
+     *  `print`, else those outside any `@media` block. */
+    function rulesFor(sheet: CSSStyleSheet, selector: string, print: boolean) {
+      return [...sheet.cssRules]
+        .flatMap((rule) => {
+          const media = (rule as CSSMediaRule).media;
+          if (media === undefined) return print ? [] : [rule];
+          return media.mediaText.includes("print") === print
+            ? [...(rule as CSSMediaRule).cssRules]
+            : [];
+        })
+        .map((rule) => rule as CSSStyleRule)
+        .filter((rule) => rule.selectorText === selector);
+    }
+
+    /** §5.5 spec 0083 — Chrome's PDF backend paints a filtered SVG element and everything
+     *  in it as a bitmap: Baram's PDF of a mindmap carried its node labels as pictures, not
+     *  text. So a printed diagram has no shadow. jsdom's cascade skips `@media print`, so
+     *  the rule is read from the parsed sheet; that Chrome then keeps the labels as text was
+     *  measured on the app's PDF export, not here.
+     *  이것을 실패시키는 것: `printCSS` 에서 `.mermaid-block svg *` 규칙을 지우는 것. */
+    it("is dropped when the page is printed, as a PDF export is", () => {
+      for (const themeTokens of ["", ":root { --x: 1; }"]) {
+        const sheetStyle = document.createElement("style");
+        sheetStyle.textContent = buildExportStylesheet("", themeTokens);
+        document.head.append(sheetStyle);
+        const [rule] = rulesFor(
+          sheetStyle.sheet!,
+          ".mermaid-block svg *",
+          true,
+        );
+        sheetStyle.remove();
+
+        expect(rule?.style.getPropertyValue("filter")).toBe("none");
+        // `!important`: it has to beat mermaid's own style rules and the inline
+        // `style="filter: …"` mermaid puts on a neo gitgraph branch label.
+        expect(rule?.style.getPropertyPriority("filter")).toBe("important");
+      }
+    });
+
+    /** The same sheet ships in an HTML export read on screen, where the shadow stays.
+     *  이것을 실패시키는 것: 위 규칙을 `@media print` 밖으로 옮기는 것. */
+    it("stays when the page is read on screen", () => {
+      expect(rulesFor(style.sheet!, ".mermaid-block svg *", false)).toEqual([]);
+    });
+  });
+
   it("gives a toggle its disclosure arrow's room", () => {
     // The exported stylesheet knew only `details summary`, and the toggle node
     // renders a `div.toggle` — so every rule for it was dead and a toggle

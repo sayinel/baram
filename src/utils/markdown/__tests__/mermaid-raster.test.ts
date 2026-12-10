@@ -45,6 +45,16 @@ describe("forceSvgLabels", () => {
     expect(out).toContain(`"htmlLabels": false`);
   });
 
+  it("leaves a directive's look alone", () => {
+    // Spec 0083 D4: a document that asks for its own look gets it, in every
+    // path. forceSvgLabels is the one place Baram rewrites a directive.
+    const out = forceSvgLabels(
+      `%%{init: {"look": "handDrawn", "htmlLabels": true}}%%\nflowchart LR\n  A --> B`,
+    );
+    expect(out).toContain(`"look": "handDrawn"`);
+    expect(out).toContain(`"htmlLabels": false`);
+  });
+
   it("does not touch the literal text outside a directive (node label body)", () => {
     const code = `flowchart LR\n  A["config htmlLabels: true here"] --> B`;
     expect(forceSvgLabels(code)).toBe(code);
