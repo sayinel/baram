@@ -102,6 +102,7 @@ mod keys;
 mod mutation;
 mod query;
 mod rename;
+mod rescan;
 mod state;
 mod sync;
 
@@ -121,4 +122,5 @@ pub(crate) use query::{get_backlinks_inner, get_link_index_inner, update_file_in
 pub(crate) use rename::{
     rename_block_id_inner, rename_file_with_links_inner, rename_namespace_inner,
 };
+pub(crate) use rescan::{rescan_index_inner, RescanAnswer};
 pub(crate) use sync::{sync_index_paths_inner, SyncAnswer, SyncPath};

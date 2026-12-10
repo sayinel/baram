@@ -325,21 +325,54 @@ pub async fn import_dir(
         .map_err(|e| e.to_string())
 }
 
+/// issue 824 Watch `root` again on the watcher registered for it, when there is one:
+/// `index_cmd::rescan_index` calls this before rebuilding, after that watcher lost events.
+/// Watching the same path again on the same watcher is what each backend needs (notify 9.0.0
+/// sources): inotify keeps the watches it has and walks the tree again, watching the folders
+/// created during a queue overflow (`inotify.rs`, "The same request again keeps the watches it
+/// finds in place"); Windows opens the directory again and drops the old watch, so one that
+/// ended after a failed re-arm is back (`windows.rs` `add_watch`); FSEvents takes the same path
+/// as unchanged (`fsevent.rs` `watch_inner`). The watcher is not replaced: a second recursive
+/// watch would claim inotify's per-user limit while the first still holds its share, and a
+/// rescan that finished late could put an older watcher back. A root nobody watches any more
+/// gets none — this never adds a watch. `Err` when the watch fails: a rebuild without it would
+/// be stale as it publishes, so the caller answers with the error and the batcher asks again
+/// after that root's backoff. The lock is held while inotify walks the tree, and `watch_dir`
+/// waits for it, so both callers run this on a blocking thread (`spawn_blocking`).
+pub(crate) fn rewatch(root: &str, watchers: &crate::WatcherState) -> Result<(), String> {
+    use notify::Watcher;
+    check(root)?;
+    let mut guard = watchers.0.lock().map_err(|e| e.to_string())?;
+    let Some(watcher) = guard.get_mut(root) else {
+        return Ok(());
+    };
+    watcher
+        .watch(std::path::Path::new(root), notify::RecursiveMode::Recursive)
+        .map_err(|e| format!("watch {root} again: {e}"))
+}
+
+/// Watch `path` for `file:*` events. issue 824: both steps block — on Linux `start_watching`
+/// walks the tree to put a watch on every folder, and the insert waits for the watcher lock,
+/// which `rewatch` holds while it walks — so they run on a blocking thread
+/// (`spawn_blocking`) rather than on a worker of the async runtime.
 #[tauri::command]
-pub async fn watch_dir(
-    path: String,
-    app_handle: tauri::AppHandle,
-    watcher_state: tauri::State<'_, crate::WatcherState>,
-) -> Result<(), String> {
+pub async fn watch_dir(path: String, app_handle: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
     check(&path)?;
     // No check_vault here — watching a directory only monitors events,
     // it doesn't read/write files. Security is enforced on file operations.
-    let new_watcher = crate::fs::start_watching(&path, app_handle).map_err(|e| e.to_string())?;
-    // Key by PATH (not context ID) to prevent watcher accumulation
-    // when context IDs change due to dedup or restart
-    let mut guard = watcher_state.0.lock().map_err(|e| e.to_string())?;
-    guard.insert(path.clone(), new_watcher);
-    Ok(())
+    tokio::task::spawn_blocking(move || {
+        let new_watcher =
+            crate::fs::start_watching(&path, app_handle.clone()).map_err(|e| e.to_string())?;
+        // Key by PATH (not context ID) to prevent watcher accumulation
+        // when context IDs change due to dedup or restart
+        let watchers = app_handle.state::<crate::WatcherState>();
+        let mut guard = watchers.0.lock().map_err(|e| e.to_string())?;
+        guard.insert(path, new_watcher);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// §53 ZIP 파일 추출 — Notion 내보내기 호환
@@ -445,5 +478,56 @@ mod tests {
         assert!(vault_fallback_decision(Some(&base), outside.to_str().unwrap()).is_err());
 
         std::fs::remove_dir_all(&base).ok();
+    }
+}
+
+#[cfg(test)]
+mod rewatch_tests {
+    use super::rewatch;
+    use notify::Watcher;
+
+    fn watching(root: &std::path::Path) -> crate::WatcherState {
+        let mut watcher =
+            notify::recommended_watcher(|_: notify::Result<notify::Event>| {}).unwrap();
+        watcher
+            .watch(root, notify::RecursiveMode::Recursive)
+            .unwrap();
+        let state = crate::WatcherState(std::sync::Mutex::new(Default::default()));
+        state
+            .0
+            .lock()
+            .unwrap()
+            .insert(root.to_string_lossy().into_owned(), watcher);
+        state
+    }
+
+    /// issue 824: a root nobody watches gets no watch. Fails if `rewatch` adds one.
+    #[test]
+    fn a_root_nobody_watches_is_left_unwatched() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::WatcherState(std::sync::Mutex::new(Default::default()));
+        rewatch(&dir.path().to_string_lossy(), &state).unwrap();
+        assert!(state.0.lock().unwrap().is_empty());
+    }
+
+    /// The positive control: a watched root is watched again and stays registered.
+    #[test]
+    fn a_watched_root_is_watched_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = watching(dir.path());
+        rewatch(&dir.path().to_string_lossy(), &state).unwrap();
+        assert_eq!(state.0.lock().unwrap().len(), 1);
+    }
+
+    /// A watch that cannot be set again is an error for the batcher to retry, not a success
+    /// that lets it drop the rescan. Fails if the error is swallowed.
+    #[test]
+    fn a_root_that_cannot_be_watched_again_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("gone");
+        std::fs::create_dir(&root).unwrap();
+        let state = watching(&root);
+        std::fs::remove_dir(&root).unwrap();
+        assert!(rewatch(&root.to_string_lossy(), &state).is_err());
     }
 }

@@ -12,8 +12,8 @@ use crate::context::ContextManager;
 use crate::index::service::{
     get_backlinks_inner, get_link_index_inner, refresh_index_inner, rename_block_id_inner,
     rename_file_with_links_inner, rename_namespace_inner, require_registered_root,
-    sync_index_paths_inner, update_file_index_inner, LinkIndexState, NamespaceRenameResult,
-    RenameResult, SyncAnswer, SyncPath,
+    rescan_index_inner, sync_index_paths_inner, update_file_index_inner, LinkIndexState,
+    NamespaceRenameResult, RenameResult, RescanAnswer, SyncAnswer, SyncPath,
 };
 use crate::index::{
     find_unlinked_mentions, BacklinkResult, IndexStats, LinkGraph, UnlinkedMentionResult,
@@ -54,6 +54,36 @@ pub async fn update_file_index(
     ctx_mgr: State<'_, ContextManager>,
 ) -> Result<(), String> {
     update_file_index_inner(&state, &ctx_mgr, &file_path).await
+}
+
+/// issue 824 Recover the link index after the watcher at `root` lost events (`file:rescan`):
+/// watch `root` again (`fs_cmd::rewatch`), then rebuild every index it could have fed
+/// (`rescan_index_inner`), or, when the notice named `paths`, every index they can reach. The
+/// watch comes first — inotify gives a folder created during a queue overflow no watch, and a
+/// Windows watch can end after one — so the rebuild reads a tree whose later changes are heard
+/// again; if it fails, nothing is rebuilt and the error goes back for the batcher to retry. A
+/// notice with paths comes from FSEvents, where watching the same path again changes nothing
+/// (`rewatch`), so one that reaches no index costs no more than that. Answers like
+/// `sync_index_paths`, for `useVaultChangeSync` to announce, and says whether a rebuild failed
+/// in a way that may pass (`RescanAnswer::retry`), for the batcher to ask again. The watch runs
+/// on a blocking thread: on Linux it walks the tree while holding the watcher lock.
+#[tauri::command]
+pub async fn rescan_index(
+    root: String,
+    paths: Option<Vec<String>>,
+    app_handle: tauri::AppHandle,
+    state: State<'_, LinkIndexState>,
+    ctx_mgr: State<'_, ContextManager>,
+) -> Result<RescanAnswer, String> {
+    use tauri::Manager;
+    let watched = root.clone();
+    tokio::task::spawn_blocking(move || {
+        let watchers = app_handle.state::<crate::WatcherState>();
+        crate::commands::fs_cmd::rewatch(&watched, watchers.inner())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    rescan_index_inner(&state, &ctx_mgr, &root, paths.as_deref()).await
 }
 
 /// §393 Bring the link index up to date with paths the file watcher reported, and say which
