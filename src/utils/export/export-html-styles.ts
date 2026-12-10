@@ -246,6 +246,14 @@ export function printCSS(hasThemeBlock: boolean): string {
     max-width: 100% !important;
     max-height: 90vh !important;
   }
+  /* §5.5 spec 0083 — a printed diagram has no shadow. Chrome's PDF backend
+     paints a filtered SVG element and everything inside it as a bitmap; in
+     Baram's PDF export of a mindmap the node labels came out as pictures, not
+     text a reader can select or search. !important because the shadow arrives
+     three ways and each has to lose: mermaid's own style rules, an inline
+     style attribute (a neo gitgraph branch label) and a filter attribute (neo
+     sequence actors). Screen keeps the shadow, an HTML export included. */
+  .mermaid-block svg * { filter: none !important; }
 }
 `;
 }
