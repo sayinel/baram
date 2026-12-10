@@ -38,7 +38,8 @@ describe("isTextClipped", () => {
     expect(isTextClipped(span(200.00012, 200))).toBe(true);
   });
   it("takes padding and border out of the box", () => {
-    // 200 − 8 − 8 − 1 − 1 = 182 < 190
+    // The box's content width is 200 − 8 − 8 − 1 − 1 = 182. The 183 case is clipped only when both
+    // borders are counted: ignoring either border raises the threshold to 183 or 184, so 183 is not clipped.
     const style = {
       borderLeft: "1px solid",
       borderRight: "1px solid",
@@ -46,6 +47,7 @@ describe("isTextClipped", () => {
       paddingRight: "8px",
     };
     expect(isTextClipped(span(190, 200, style))).toBe(true);
+    expect(isTextClipped(span(183, 200, style))).toBe(true);
     expect(isTextClipped(span(182, 200, style))).toBe(false);
   });
   it("sees a clipped block inside the element", () => {
