@@ -32,9 +32,24 @@ function makeArgs(
     toggleExpandedDir: vi.fn(),
     selectSingle: vi.fn(),
     selectRange: vi.fn(),
+    onFocusMove: vi.fn(),
     onOpenFile: vi.fn(),
     ...over,
   };
+}
+
+/** Focus `focused`, then press `k` once. */
+function pressOn(
+  focused: string,
+  k: string,
+  over: Partial<Parameters<typeof useFileTreeKeyboard>[0]> = {},
+) {
+  const args = makeArgs(over);
+  const { result } = renderHook(() => useFileTreeKeyboard(args));
+  act(() => result.current.setFocusedPath(focused));
+  const event = key(k);
+  act(() => result.current.handleNavKeyDown(event));
+  return { args, event, focusedPath: result.current.focusedPath };
 }
 
 describe("useFileTreeKeyboard", () => {
@@ -104,5 +119,58 @@ describe("useFileTreeKeyboard", () => {
     act(() => result.current.setFocusedPath("/r/docs"));
     act(() => result.current.handleNavKeyDown(key("Enter")));
     expect(args.toggleExpandedDir).toHaveBeenCalledWith("/r/docs");
+  });
+
+  describe("onFocusMove", () => {
+    it("is called once for an ArrowDown that moves the focused row", () => {
+      const { args, focusedPath } = pressOn("/r/docs", "ArrowDown");
+      expect(focusedPath).toBe("/r/docs/a.md");
+      expect(args.onFocusMove).toHaveBeenCalledTimes(1);
+    });
+
+    // The six cases below also check what the key did, so each is known to have reached the hook.
+    it("is not called for an ArrowDown on the last row", () => {
+      const { args, focusedPath } = pressOn("/r/z.md", "ArrowDown");
+      expect(focusedPath).toBe("/r/z.md");
+      expect(args.selectSingle).toHaveBeenCalledWith("/r/z.md");
+      expect(args.onFocusMove).not.toHaveBeenCalled();
+    });
+
+    it("is not called for an ArrowUp on the first row", () => {
+      const { args, focusedPath } = pressOn("/r/docs", "ArrowUp");
+      expect(focusedPath).toBe("/r/docs");
+      expect(args.selectSingle).toHaveBeenCalledWith("/r/docs");
+      expect(args.onFocusMove).not.toHaveBeenCalled();
+    });
+
+    it("is not called for an ArrowLeft on a root-level file", () => {
+      const { args, event, focusedPath } = pressOn("/r/z.md", "ArrowLeft");
+      expect(focusedPath).toBe("/r/z.md");
+      expect(event.preventDefault).toHaveBeenCalled();
+      expect(args.onFocusMove).not.toHaveBeenCalled();
+    });
+
+    it("is not called for an ArrowRight on a collapsed folder", () => {
+      const { args, focusedPath } = pressOn("/r/docs", "ArrowRight", {
+        expandedDirs: new Set<string>(),
+      });
+      expect(focusedPath).toBe("/r/docs");
+      expect(args.expandDir).toHaveBeenCalledWith("/r/docs");
+      expect(args.onFocusMove).not.toHaveBeenCalled();
+    });
+
+    it("is not called for an ArrowLeft on an expanded folder", () => {
+      const { args, focusedPath } = pressOn("/r/docs", "ArrowLeft");
+      expect(focusedPath).toBe("/r/docs");
+      expect(args.toggleExpandedDir).toHaveBeenCalledWith("/r/docs");
+      expect(args.onFocusMove).not.toHaveBeenCalled();
+    });
+
+    it("is not called for Enter", () => {
+      const { args, focusedPath } = pressOn("/r/z.md", "Enter");
+      expect(focusedPath).toBe("/r/z.md");
+      expect(args.onOpenFile).toHaveBeenCalledWith("/r/z.md");
+      expect(args.onFocusMove).not.toHaveBeenCalled();
+    });
   });
 });

@@ -194,4 +194,24 @@ describe("FileTree focus-steal on tab-sync vs. keyboard nav (§4.4)", () => {
     expect(document.activeElement).not.toBe(rowA);
     expect(document.activeElement).not.toBe(rowB);
   });
+
+  it("a click after an arrow key that moved nothing leaves DOM focus on the tree", () => {
+    // The clicked row is a folder: `handleDirClick` changes no tab, so the tab-sync effect, which clears
+    // `shouldStealFocusRef`, does not run between the click and the focus effect.
+    useFileStore.setState({
+      fileTree: [
+        { children: [], isDir: true, name: "docs", path: "/r/docs" },
+        { name: "a.md", path: "/r/a.md", isDir: false },
+        { name: "b.md", path: "/r/b.md", isDir: false },
+      ],
+    });
+    useEditorStore.setState({ activeTabId: "t2" }); // b.md, the last row
+    render(<FileTree />);
+    const tree = screen.getByRole("tree", { name: "File tree" });
+
+    fireEvent.keyDown(tree, { key: "ArrowDown" });
+    fireEvent.click(screen.getByText("docs").closest('[role="treeitem"]')!);
+
+    expect(document.activeElement).toBe(document.querySelector(".file-tree"));
+  });
 });

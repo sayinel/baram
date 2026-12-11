@@ -98,7 +98,17 @@ export function FileTree(): React.JSX.Element {
   // §4.4 Roving-tabindex bookkeeping (focusedPath state) happens on every
   // active-tab change; imperatively stealing real DOM focus must only
   // happen when the change originated from keyboard nav, not tab-sync.
+  // The one place that arms it is `armFocusSteal`, which the keyboard hook
+  // calls (`onFocusMove`) when a key is about to move the focused row to a
+  // different row. That key changes focusedPath, so the roving focus effect
+  // runs and clears the ref. An arrow key that moves nothing (e.g. ArrowDown
+  // on the last row, ArrowLeft on a root-level file, an ArrowRight that
+  // expands a folder) does not arm it, so the next setFocusedPath — a
+  // click's, say — finds nothing armed.
   const shouldStealFocusRef = useRef(false);
+  const armFocusSteal = useCallback((): void => {
+    shouldStealFocusRef.current = true;
+  }, []);
 
   // --- Hooks ---
   const {
@@ -164,6 +174,7 @@ export function FileTree(): React.JSX.Element {
       toggleExpandedDir,
       selectSingle,
       selectRange,
+      onFocusMove: armFocusSteal,
       onOpenFile: (path) => {
         void actions.openInNewTab(path);
       },
@@ -273,7 +284,6 @@ export function FileTree(): React.JSX.Element {
         return;
       }
       if (!renamingPath) {
-        if (e.key.startsWith("Arrow")) shouldStealFocusRef.current = true;
         handleNavKeyDown(e);
       }
     },

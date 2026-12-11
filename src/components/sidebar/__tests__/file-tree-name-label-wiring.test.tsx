@@ -32,6 +32,20 @@ function folder(name: string): FileEntry {
   return { children: [], isDir: true, name, path: `/r/${name}` };
 }
 
+/** Two rows: a folder, then the file the other tests use as the last row. */
+function folderThenFile(): void {
+  useFileStore.setState({
+    fileTree: [
+      folder("a-very-long-folder"),
+      {
+        isDir: false,
+        name: "a-very-long-name.md",
+        path: "/r/a-very-long-name.md",
+      },
+    ],
+  });
+}
+
 /**
  * A pointer arriving on `el` the way the engine delivers it. The first `pointermove` only records where the
  * pointer is, which the controller needs after every (re)attach; `pointerover` and `pointermove` then come at
@@ -147,6 +161,57 @@ describe("FileTree name labels (§4.3)", () => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });
     expect(screen.getByRole("tooltip").textContent).toBe("another-long-folder");
+  });
+
+  it("a click brings no label after an arrow key that moved nothing", () => {
+    folderThenFile();
+    // The file's tab is active, so the file, the last row, is the focused row.
+    useEditorStore.setState({
+      activeTabId: "t1",
+      tabs: [
+        {
+          contextId: "",
+          filePath: "/r/a-very-long-name.md",
+          id: "t1",
+          isDirty: false,
+          isPinned: false,
+          title: "a-very-long-name.md",
+        },
+      ],
+    });
+    render(<FileTree />);
+    fireEvent.keyDown(document.querySelector(".file-tree")!, {
+      key: "ArrowDown",
+    });
+    // A folder row: its click changes no tab, so the tab-sync effect does not run.
+    const clicked = rowAt("/r/a-very-long-folder");
+    fireEvent.pointerDown(clicked);
+    act(() => {
+      clicked.focus(); // the press's own focus on a row with a tabindex
+    });
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+    fireEvent.click(clicked);
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("an arrow key that moves the focused row labels the row it lands on", () => {
+    folderThenFile();
+    render(<FileTree />);
+    fireEvent.keyDown(document.querySelector(".file-tree")!, {
+      key: "ArrowDown",
+    });
+    expect(document.activeElement).toBe(rowAt("/r/a-very-long-folder"));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(row());
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe("a-very-long-name.md");
   });
 
   it("takes the label away when the tree unmounts", () => {
