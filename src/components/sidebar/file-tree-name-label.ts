@@ -11,6 +11,10 @@
 // 자리만 적고 멈춘다(첫 이벤트도 자리만 적는다). 근거의 경계: 2026-12-11 macOS 26 의 WKWebView 에서 창이 활성인
 // 채로, 포인터는 눌렀다 떼서 놓고 스크롤은 `scrollTop` 과 `scrollIntoView` 로 냈을 때 쟀다 — 휠 스크롤이나
 // Windows · Linux 웹뷰에서는 재지 않았다.
+// 왜 라벨은 행 오른쪽에 먼저 놓고, 자리가 없으면 행 아래로 가는가: 눈이 "…" 에서 오른쪽으로 가므로 오른쪽이 먼저다.
+// 트리는 창의 왼쪽 가장자리에 활동 표시줄 뒤로 붙어 있어 왼쪽 후보에는 자리가 없을 수 있으므로, 그 뒤에 행 아래와 위를 둔다.
+// 근거의 경계: 2026-12-11 WKWebView 에서 앱 스타일시트로, 활동 표시줄 48px 뒤에 사이드바 260px 인 640px 폭 창에서
+// 쟀다 — 오른쪽에 놓은 340px 라벨이 창 가장자리를 15px 넘었다.
 import { isTextClipped } from "../../utils/text-clipped";
 import { createPill } from "../tooltip-core";
 
@@ -88,6 +92,7 @@ export function attachFileTreeNameLabels(
     if (!text) return;
     pill.show(next, () => text, {
       className: "tooltip-multiline",
+      fallbackPlacements: ["left", "bottom-start", "top-start"],
       placement: "right",
     });
     document.addEventListener("scroll", onScroll, true);

@@ -401,4 +401,47 @@ describe("attachFileTreeNameLabels", () => {
     rest();
     expect(pills()).toEqual(["a very long name.md"]);
   });
+
+  describe("placement", () => {
+    /** A viewport of `width` x 480, the row at x 48 and y 27 (259x23), and a 340x40 pill. */
+    function crowd(row: HTMLElement, width: number): void {
+      vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+        width,
+      );
+      vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+        480,
+      );
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
+        340,
+      );
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+        40,
+      );
+      vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(48, 27, 259, 23),
+      );
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 340, 40),
+      );
+    }
+
+    const transform = async (): Promise<string> => {
+      rest();
+      const pill = document.querySelector<HTMLElement>('[role="tooltip"]')!;
+      await vi.waitFor(() => expect(pill.style.opacity).toBe("1"));
+      return pill.style.transform;
+    };
+
+    it("goes under the row when the viewport has no room beside it", async () => {
+      crowd(clipped, 640);
+      hover(clipped);
+      expect(await transform()).toBe("translate3d(48px, 58px, 0px)");
+    });
+
+    it("goes beside the row, 8px from its right edge, when the viewport has room", async () => {
+      crowd(clipped, 1000);
+      hover(clipped);
+      expect(await transform()).toMatch(/^translate3d\(315px, /);
+    });
+  });
 });

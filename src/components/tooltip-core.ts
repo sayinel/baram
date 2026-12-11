@@ -56,6 +56,11 @@ export interface Pill {
 export interface PillOptions {
   /** A class beside `tooltip` on the pill. */
   className?: string;
+  /**
+   * Where the pill goes when `placement` does not fit, tried in order. Left out, floating-ui's
+   * default applies: the opposite side.
+   */
+  fallbackPlacements?: Placement[];
   /** Defaults to "top". */
   placement?: Placement;
 }
@@ -154,6 +159,7 @@ export function createPill(): Pill {
   let pill: HTMLDivElement | null = null;
   let anchor: HTMLElement | null = null;
   let placement: Placement = "top";
+  let fallbackPlacements: Placement[] | undefined;
   let timer: null | ReturnType<typeof setTimeout> = null;
   let releasePlacement: (() => void) | null = null;
 
@@ -188,7 +194,7 @@ export function createPill(): Pill {
     pill.setAttribute("role", "tooltip");
     pill.textContent = words;
     document.body.append(pill);
-    releasePlacement = placePill(target, pill, placement);
+    releasePlacement = placePill(target, pill, placement, fallbackPlacements);
     // ‼️ Registered HERE, not when a handle is made, and this is a performance property rather
     // than tidiness. There is one of these per code block in the document, so binding at attach
     // put N document-level keydown listeners in front of every keystroke — against a 16ms
@@ -209,11 +215,12 @@ export function createPill(): Pill {
     reposition: () => {
       if (!pill || !anchor) return;
       releasePlacement?.();
-      releasePlacement = placePill(anchor, pill, placement);
+      releasePlacement = placePill(anchor, pill, placement, fallbackPlacements);
     },
     show: (target, text, options = {}) => {
       hide();
       placement = options.placement ?? "top";
+      fallbackPlacements = options.fallbackPlacements;
       if (isWarm()) {
         reveal(target, text, options.className);
         return;
@@ -242,10 +249,15 @@ export function placePill(
   trigger: HTMLElement,
   floating: HTMLElement,
   placement: Placement,
+  fallbackPlacements?: Placement[],
 ): () => void {
   let cancelled = false;
   void computePosition(trigger, floating, {
-    middleware: [offset(OFFSET_PX), flip(), shift({ padding: OFFSET_PX })],
+    middleware: [
+      offset(OFFSET_PX),
+      flip({ fallbackPlacements }),
+      shift({ padding: OFFSET_PX }),
+    ],
     placement,
     // Must match `position: fixed` in tooltip.css. Left at the default "absolute", floating-ui
     // resolves the offset parent to the window and ADDS window scroll to the result — inert

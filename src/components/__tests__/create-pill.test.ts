@@ -1,5 +1,6 @@
 // §4.3 — `createPill`: one imperative hover-label pill, driven by hand.
 import type { Pill } from "../tooltip-core";
+import type { Placement } from "@floating-ui/dom";
 
 import {
   afterAll,
@@ -86,6 +87,66 @@ describe("createPill", () => {
     left = 60;
     pill.reposition();
     await vi.waitFor(() => expect(pills()[0].style.transform).not.toBe(before));
+  });
+
+  describe("when nothing fits beside the anchor", () => {
+    const fallbackPlacements: Placement[] = [
+      "left",
+      "bottom-start",
+      "top-start",
+    ];
+
+    /** A 640x480 viewport, the anchor at x 48 and y 27 (259x23), and a 340x40 pill. */
+    function crowd(anchor: HTMLElement, anchorX: () => number): void {
+      vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+        640,
+      );
+      vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+        480,
+      );
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
+        340,
+      );
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+        40,
+      );
+      vi.spyOn(anchor, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(anchorX(), 27, 259, 23),
+      );
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, 0, 340, 40),
+      );
+    }
+
+    const shown = async (): Promise<string> => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+      await vi.waitFor(() => expect(pills()[0].style.opacity).toBe("1"));
+      return pills()[0].style.transform;
+    };
+
+    it("goes under the anchor", async () => {
+      crowd(a, () => 48);
+      pill.show(a, () => "x", { fallbackPlacements, placement: "right" });
+      expect(await shown()).toBe("translate3d(48px, 58px, 0px)");
+    });
+
+    it("stays under the anchor after it moves and the pill is placed again", async () => {
+      let x = 48;
+      crowd(a, () => x);
+      pill.show(a, () => "x", { fallbackPlacements, placement: "right" });
+      await shown();
+      x = 60;
+      pill.reposition();
+      await vi.waitFor(() =>
+        expect(pills()[0].style.transform).toBe("translate3d(60px, 58px, 0px)"),
+      );
+    });
+
+    it("stays to the right when no fallbacks are given", async () => {
+      crowd(a, () => 48);
+      pill.show(a, () => "x", { placement: "right" });
+      expect(await shown()).toMatch(/^translate3d\(315px, /);
+    });
   });
 
   it("hides: the pill leaves and the next show is warm", () => {
