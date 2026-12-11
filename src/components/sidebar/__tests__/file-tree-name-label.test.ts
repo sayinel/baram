@@ -404,7 +404,7 @@ describe("attachFileTreeNameLabels", () => {
 
   describe("placement", () => {
     /** A viewport of `width` x 480, the row at x 48 and y 27 (259x23), and a 340x40 pill. */
-    function crowd(row: HTMLElement, width: number): void {
+    function crowd(row: HTMLElement, width: number, y = 27): void {
       vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
         width,
       );
@@ -418,7 +418,7 @@ describe("attachFileTreeNameLabels", () => {
         40,
       );
       vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
-        new DOMRect(48, 27, 259, 23),
+        new DOMRect(48, y, 259, 23),
       );
       vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
         new DOMRect(0, 0, 340, 40),
@@ -442,6 +442,12 @@ describe("attachFileTreeNameLabels", () => {
       crowd(clipped, 1000);
       hover(clipped);
       expect(await transform()).toMatch(/^translate3d\(315px, /);
+    });
+
+    it("stays beside a row at the bottom edge when the viewport has room", async () => {
+      crowd(clipped, 1000, 457);
+      hover(clipped);
+      expect(await transform()).toBe("translate3d(315px, 432px, 0px)");
     });
   });
 });

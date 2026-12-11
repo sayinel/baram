@@ -149,6 +149,54 @@ describe("createPill", () => {
     });
   });
 
+  describe("at the bottom edge", () => {
+    const fallbackPlacements: Placement[] = [
+      "left",
+      "bottom-start",
+      "top-start",
+    ];
+
+    /** A 480px-high viewport, the anchor at x 48 and y 457 (259x23), and a 340x40 pill. */
+    function bottomRow(width: number): void {
+      vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(
+        width,
+      );
+      vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+        480,
+      );
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
+        340,
+      );
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
+        40,
+      );
+      vi.spyOn(a, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(48, 457, 259, 23),
+      );
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 340, 40),
+      );
+    }
+
+    const shown = async (): Promise<string> => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+      await vi.waitFor(() => expect(pills()[0].style.opacity).toBe("1"));
+      return pills()[0].style.transform;
+    };
+
+    it("stays beside the anchor when there is room beside it", async () => {
+      bottomRow(1000);
+      pill.show(a, () => "x", { fallbackPlacements, placement: "right" });
+      expect(await shown()).toBe("translate3d(315px, 432px, 0px)");
+    });
+
+    it("goes above the anchor when there is no room beside it", async () => {
+      bottomRow(640);
+      pill.show(a, () => "x", { fallbackPlacements, placement: "right" });
+      expect(await shown()).toBe("translate3d(48px, 409px, 0px)");
+    });
+  });
+
   it("hides: the pill leaves and the next show is warm", () => {
     pill.show(a, () => "first");
     vi.advanceTimersByTime(SHOW_DELAY_MS);

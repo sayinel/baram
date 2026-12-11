@@ -57,8 +57,10 @@ export interface PillOptions {
   /** A class beside `tooltip` on the pill. */
   className?: string;
   /**
-   * Where the pill goes when `placement` does not fit, tried in order. Left out, floating-ui's
-   * default applies: the opposite side.
+   * Where the pill goes when `placement` does not fit, tried in order. A placement on the other
+   * axis is taken only when the pill fits on neither side of its preferred axis; sticking out
+   * along the anchor (above or below it, for a side placement) is left to `shift`. Left out,
+   * floating-ui's default applies: the opposite side.
    */
   fallbackPlacements?: Placement[];
   /** Defaults to "top". */
@@ -255,7 +257,9 @@ export function placePill(
   void computePosition(trigger, floating, {
     middleware: [
       offset(OFFSET_PX),
-      flip({ fallbackPlacements }),
+      fallbackPlacements
+        ? flip({ crossAxis: "alignment", fallbackPlacements })
+        : flip(),
       shift({ padding: OFFSET_PX }),
     ],
     placement,
