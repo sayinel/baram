@@ -5,6 +5,10 @@
 // 왜 포커스로 뜬 라벨은 스크롤에 지지 않는가: 화살표 이동은 `scrollIntoView` 를 먼저 부르므로(`FileTree.tsx`
 // 의 roving focus effect) 라벨이 뜨기 전이나 뜬 직후에 스크롤 이벤트가 온다. 행이 스크롤된 요소의 세로 범위
 // 안에 있으면 자리만 다시 잡고, 범위 밖으로 밀려났을 때만 떠난다.
+// 왜 행이 아닌 곳으로 간 포커스는 포커스가 띄운 라벨만 끝내는가: 행을 클릭하면 `FileTree.tsx` 의 `handleDirClick` 과
+// `handleFileClick` 이 `treeRef.current?.focus()` 로 트리 컨테이너에 포커스를 준다. 그 포커스가 포인터가 눌러 둔 행까지
+// 잊게 하면, 같은 행 위에서 포인터가 조금만 움직여도 방금 클릭한 행에 라벨이 다시 뜬다. 포인터가 들어간 행은 그대로
+// 기억한다.
 // 왜 `pointerover`·`pointermove` 를 자리로 거르는가: 직전 포인터 이벤트와 같은 자리(`clientX`·`clientY`)에서 온
 // 이벤트는 사용자가 가리킨 것이 아니라 내용이 움직이지 않는 포인터 밑으로 밀려온 것이다. 스크롤 약 100ms 뒤에 WebKit 이
 // 포인터가 그대로인 자리에서 지금 그 밑에 있는 행으로 `pointerover` 와 `pointermove` 를 보낸다. 그래서 자리가 같으면
@@ -149,7 +153,7 @@ export function attachFileTreeNameLabels(
       rowOf(target) === target
     ) {
       enter(target, "focus");
-    } else {
+    } else if (cause === "focus") {
       leave();
     }
   };

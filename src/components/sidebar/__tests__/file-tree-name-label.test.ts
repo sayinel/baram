@@ -224,6 +224,22 @@ describe("attachFileTreeNameLabels", () => {
     expect(pills()).toEqual([]);
   });
 
+  it("keeps the pressed row when its click moves focus to the tree", () => {
+    hover(clipped);
+    rest();
+    expect(pills()).toEqual(["a very long name.md"]);
+    fireEvent.pointerDown(clipped);
+    fireEvent.focusIn(clipped);
+    rest(); // drops the press guard
+    fireEvent.focusIn(tree); // the row's click handler focuses the tree container
+    hover(clipped.querySelector(".file-tree-name")!);
+    rest();
+    expect(pills()).toEqual([]); // still the pressed row
+    hover(clipped2);
+    rest();
+    expect(pills()).toEqual(["another long name.md"]);
+  });
+
   it("a pointer label goes away on a scroll of what holds the row, and ignores other scrolls", () => {
     hover(clipped);
     rest();

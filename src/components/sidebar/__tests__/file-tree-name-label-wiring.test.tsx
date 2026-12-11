@@ -1,5 +1,7 @@
 // §4.3 — the real file tree hands its rows to the name label controller, and takes it back while a menu or
 // the move modal is open. jsdom has no layout, so the clip check is replaced by one that always says "cut".
+import type { FileEntry } from "../../../stores/file/file";
+
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -20,8 +22,15 @@ import { FileTree } from "../FileTree";
 
 const row = (): HTMLElement =>
   document.querySelector('[data-tree-path="/r/a-very-long-name.md"]')!;
+const rowAt = (path: string): HTMLElement =>
+  document.querySelector(`[data-tree-path="${path}"]`)!;
 
 let moves = 0;
+
+/** A folder with no children under `/r`: a click on its row needs no IPC. */
+function folder(name: string): FileEntry {
+  return { children: [], isDir: true, name, path: `/r/${name}` };
+}
 
 /**
  * A pointer arriving on `el` the way the engine delivers it. The first `pointermove` only records where the
@@ -105,6 +114,39 @@ describe("FileTree name labels (§4.3)", () => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });
     expect(screen.getByRole("tooltip").textContent).toBe("a-very-long-name.md");
+  });
+
+  it("keeps the label away after a click until the pointer visits another row", () => {
+    useFileStore.setState({
+      fileTree: [folder("a-very-long-folder"), folder("another-long-folder")],
+    });
+    render(<FileTree />);
+    const pressed = rowAt("/r/a-very-long-folder");
+    hover(pressed);
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe("a-very-long-folder");
+    fireEvent.pointerDown(pressed);
+    act(() => {
+      pressed.focus(); // the press's own focus on a row with a tabindex
+    });
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+    fireEvent.click(pressed);
+    // `handleDirClick` moves focus to the tree container: the focus this test is about.
+    expect(document.activeElement).toBe(document.querySelector(".file-tree"));
+    fireEvent.pointerMove(pressed, { clientX: ++moves, clientY: 10 });
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    hover(rowAt("/r/another-long-folder"));
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe("another-long-folder");
   });
 
   it("takes the label away when the tree unmounts", () => {
