@@ -71,4 +71,77 @@ describe("FileTree name labels (§4.3)", () => {
     });
     expect(screen.getByRole("tooltip").textContent).toBe("a-very-long-name.md");
   });
+
+  it("shows no label while the move dialog is open, and labels again once it closes", () => {
+    render(<FileTree />);
+    fireEvent.contextMenu(row());
+    fireEvent.click(screen.getByText("Move to…"));
+    expect(document.querySelector(".move-modal")).not.toBeNull();
+    fireEvent.pointerOver(row());
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.keyDown(screen.getByPlaceholderText("Filter folders…"), {
+      key: "Escape",
+    });
+    expect(document.querySelector(".move-modal")).toBeNull();
+    fireEvent.pointerOver(row());
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe("a-very-long-name.md");
+  });
+
+  it("takes the label away when the tree unmounts", () => {
+    const { unmount } = render(<FileTree />);
+    fireEvent.pointerOver(row());
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip")).not.toBeNull();
+    unmount();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("labels the tree that comes back after a load error", () => {
+    useFileStore.setState({
+      loadError: { kind: "permission-denied", path: "/r" },
+    });
+    render(<FileTree />);
+    expect(document.querySelector(".file-tree")).toBeNull();
+    act(() => {
+      useFileStore.setState({ loadError: null });
+    });
+    expect(document.querySelector(".file-tree")).not.toBeNull();
+    fireEvent.pointerOver(row());
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe("a-very-long-name.md");
+  });
+
+  it("labels the tree that comes back after a load error replaces a tree that was labeled", () => {
+    render(<FileTree />);
+    fireEvent.pointerOver(row());
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip")).not.toBeNull();
+    fireEvent.pointerLeave(document.querySelector(".file-tree")!);
+    act(() => {
+      useFileStore.setState({
+        loadError: { kind: "permission-denied", path: "/r" },
+      });
+    });
+    expect(document.querySelector(".file-tree")).toBeNull();
+    act(() => {
+      useFileStore.setState({ loadError: null });
+    });
+    fireEvent.pointerOver(row());
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe("a-very-long-name.md");
+  });
 });

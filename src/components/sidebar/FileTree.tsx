@@ -208,9 +208,16 @@ export function FileTree(): React.JSX.Element {
     }
   }, [focusedPath]);
 
-  // --- Full-name labels on rows whose text is cut; detached while a menu or the move modal is open ---
+  // --- Full-name labels on rows whose text is cut ---
+  // Attached while the `.file-tree` container is rendered, detached while the context menu or the move
+  // modal is open. The two early returns below (`loadError` → FolderAccessError, no `rootPath` → the
+  // "No folder open" view) decide whether the container is rendered, so this condition must follow them:
+  // a new early return that replaces the container needs its own term here.
   const labelsActive =
-    Boolean(rootPath) && contextMenu === null && moveModalSources === null;
+    !loadError &&
+    Boolean(rootPath) &&
+    contextMenu === null &&
+    moveModalSources === null;
   useEffect(() => {
     const tree = treeRef.current;
     if (!labelsActive || !tree) return;
