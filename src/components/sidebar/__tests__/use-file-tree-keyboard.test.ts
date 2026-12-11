@@ -128,6 +128,37 @@ describe("useFileTreeKeyboard", () => {
       expect(args.onFocusMove).toHaveBeenCalledTimes(1);
     });
 
+    it("is called once for an ArrowUp that moves the focused row", () => {
+      const { args, focusedPath } = pressOn("/r/z.md", "ArrowUp");
+      expect(focusedPath).toBe("/r/docs/a.md");
+      expect(args.onFocusMove).toHaveBeenCalledTimes(1);
+    });
+
+    it("is called once for a Shift+ArrowDown that moves the focused row", () => {
+      const args = makeArgs();
+      const { result } = renderHook(() => useFileTreeKeyboard(args));
+      act(() => result.current.setFocusedPath("/r/docs"));
+      act(() => result.current.handleNavKeyDown(key("ArrowDown", true)));
+      expect(result.current.focusedPath).toBe("/r/docs/a.md");
+      expect(args.selectRange).toHaveBeenCalledWith(
+        "/r/docs/a.md",
+        visiblePaths,
+      );
+      expect(args.onFocusMove).toHaveBeenCalledTimes(1);
+    });
+
+    it("is called once for an ArrowLeft that moves to the parent folder", () => {
+      const { args, focusedPath } = pressOn("/r/docs/a.md", "ArrowLeft");
+      expect(focusedPath).toBe("/r/docs");
+      expect(args.onFocusMove).toHaveBeenCalledTimes(1);
+    });
+
+    it("is called once for an ArrowRight that moves to a folder's first child", () => {
+      const { args, focusedPath } = pressOn("/r/docs", "ArrowRight");
+      expect(focusedPath).toBe("/r/docs/a.md");
+      expect(args.onFocusMove).toHaveBeenCalledTimes(1);
+    });
+
     // The six cases below also check what the key did, so each is known to have reached the hook.
     it("is not called for an ArrowDown on the last row", () => {
       const { args, focusedPath } = pressOn("/r/z.md", "ArrowDown");
