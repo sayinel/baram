@@ -97,6 +97,23 @@ function place(el: HTMLElement, top: number, bottom: number): void {
   );
 }
 
+let moves = 0;
+/** A pointer position the pointer has not been at. */
+const newPosition = (): { clientX: number; clientY: number } => ({
+  clientX: ++moves,
+  clientY: 10,
+});
+
+/** The engine's pair for a pointer that arrives on `el`: `pointerover`, then `pointermove`, at one position. */
+function hover(
+  el: HTMLElement,
+  init: { buttons?: number; clientX?: number; clientY?: number } = {},
+): void {
+  const at = { ...newPosition(), ...init };
+  fireEvent.pointerOver(el, at);
+  fireEvent.pointerMove(el, at);
+}
+
 let clipped: HTMLElement;
 let clipped2: HTMLElement;
 let detach: () => void;
@@ -119,6 +136,8 @@ afterAll(() => {
 beforeEach(() => {
   vi.setSystemTime(Date.now() + 60_000);
   ({ detach, scroller, tree } = mount());
+  // The pointer sits somewhere: one event that only records its position.
+  fireEvent.pointerMove(tree, newPosition());
   clipped = addRow(tree, "a very long name.md", { clipped: true });
   clipped2 = addRow(tree, "another long name.md", { clipped: true });
   fits = addRow(tree, "short.md");
@@ -137,10 +156,10 @@ afterEach(() => {
 
 describe("attachFileTreeNameLabels", () => {
   it("labels a clipped row with its full name after the delay, and not a row whose name fits", () => {
-    fireEvent.pointerOver(fits);
+    hover(fits);
     rest();
     expect(pills()).toEqual([]);
-    fireEvent.pointerOver(clipped); // cold: nothing was showing
+    hover(clipped); // cold: nothing was showing
     expect(pills()).toEqual([]);
     rest();
     expect(pills()).toEqual(["a very long name.md"]);
@@ -150,7 +169,7 @@ describe("attachFileTreeNameLabels", () => {
   });
 
   it("does not name the row for assistive tech", () => {
-    fireEvent.pointerOver(clipped);
+    hover(clipped);
     rest();
     expect(pills()).toHaveLength(1);
     expect(clipped.hasAttribute("aria-label")).toBe(false);
@@ -158,37 +177,37 @@ describe("attachFileTreeNameLabels", () => {
   });
 
   it("re-titles at once as the pointer moves down the rows", () => {
-    fireEvent.pointerOver(clipped);
+    hover(clipped);
     rest();
-    fireEvent.pointerOver(clipped2);
+    hover(clipped2);
     expect(pills()).toEqual(["another long name.md"]);
   });
 
   it("hides when the pointer moves to a part of the tree that is not a row, or leaves the tree", () => {
-    fireEvent.pointerOver(clipped);
+    hover(clipped);
     rest();
-    fireEvent.pointerOver(tree);
+    hover(tree);
     expect(pills()).toEqual([]);
-    fireEvent.pointerOver(clipped); // warm
+    hover(clipped); // warm
     expect(pills()).toHaveLength(1);
     fireEvent.pointerLeave(tree);
     expect(pills()).toEqual([]);
   });
 
   it("hides on press, and stays away while a button is held and until the pointer leaves the row", () => {
-    fireEvent.pointerOver(clipped);
+    hover(clipped);
     rest();
     fireEvent.pointerDown(clipped);
     expect(pills()).toEqual([]);
-    fireEvent.pointerOver(clipped2, { buttons: 1 }); // dragging across another row
+    hover(clipped2, { buttons: 1 }); // dragging across another row
     rest();
     expect(pills()).toEqual([]);
-    fireEvent.pointerOver(clipped.querySelector(".file-tree-name")!, {
+    hover(clipped.querySelector(".file-tree-name")!, {
       buttons: 0,
     });
     rest();
     expect(pills()).toEqual([]); // released, still on the pressed row
-    fireEvent.pointerOver(clipped2);
+    hover(clipped2);
     rest();
     expect(pills()).toEqual(["another long name.md"]);
   });
@@ -206,7 +225,7 @@ describe("attachFileTreeNameLabels", () => {
   });
 
   it("a pointer label goes away on a scroll of what holds the row, and ignores other scrolls", () => {
-    fireEvent.pointerOver(clipped);
+    hover(clipped);
     rest();
     fireEvent.scroll(elsewhere); // a sibling of the scroller
     expect(pills()).toHaveLength(1);
@@ -237,20 +256,18 @@ describe("attachFileTreeNameLabels", () => {
   });
 
   it("puts the plugin lines under the name, and labels a decorated row whose name fits", () => {
-    fireEvent.pointerOver(
-      addRow(tree, "long.md", { clipped: true, decoration: "A: 1\nB: 2" }),
-    );
+    hover(addRow(tree, "long.md", { clipped: true, decoration: "A: 1\nB: 2" }));
     rest();
     expect(pills()).toEqual(["long.md\nA: 1\nB: 2"]);
-    fireEvent.pointerOver(addRow(tree, "short.md", { decoration: "A: 1" }));
+    hover(addRow(tree, "short.md", { decoration: "A: 1" }));
     expect(pills()).toEqual(["A: 1"]);
   });
 
   it("labels a filter result with its name and path when it is cut, and not when it fits", () => {
-    fireEvent.pointerOver(addResult(tree, "b.md", "notes/b.md", false));
+    hover(addResult(tree, "b.md", "notes/b.md", false));
     rest();
     expect(pills()).toEqual([]);
-    fireEvent.pointerOver(addResult(tree, "a.md", "notes/deep/a.md", true));
+    hover(addResult(tree, "a.md", "notes/deep/a.md", true));
     rest();
     expect(pills()).toEqual(["a.md\nnotes/deep/a.md"]);
   });
@@ -265,16 +282,16 @@ describe("attachFileTreeNameLabels", () => {
         className: "file-tree-rename-input",
       }),
     );
-    fireEvent.pointerOver(row);
+    hover(row);
     rest();
     expect(pills()).toEqual([]);
-    fireEvent.pointerOver(clipped);
+    hover(clipped);
     rest(); // the controller is alive
     expect(pills()).toHaveLength(1);
   });
 
   it("hides when its row starts renaming", async () => {
-    fireEvent.pointerOver(clipped);
+    hover(clipped);
     rest();
     expect(pills()).toHaveLength(1);
     clipped.querySelector(".file-tree-name")?.replaceWith(
@@ -286,7 +303,7 @@ describe("attachFileTreeNameLabels", () => {
   });
 
   it("hides when its row leaves the document", async () => {
-    fireEvent.pointerOver(clipped);
+    hover(clipped);
     rest();
     expect(pills()).toHaveLength(1);
     clipped.remove();
@@ -302,15 +319,15 @@ describe("attachFileTreeNameLabels", () => {
   });
 
   it("Escape hides it until the pointer comes back to the row", () => {
-    fireEvent.pointerOver(clipped);
+    hover(clipped);
     rest();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(pills()).toEqual([]);
-    fireEvent.pointerOver(clipped.querySelector(".file-tree-name")!);
+    hover(clipped.querySelector(".file-tree-name")!);
     rest();
     expect(pills()).toEqual([]); // still the same row
-    fireEvent.pointerOver(fits);
-    fireEvent.pointerOver(clipped);
+    hover(fits);
+    hover(clipped);
     rest();
     expect(pills()).toHaveLength(1);
   });
@@ -318,7 +335,7 @@ describe("attachFileTreeNameLabels", () => {
   it("shares the one pill with attachTooltip", () => {
     const button = document.body.appendChild(document.createElement("button"));
     const detachButton = attachTooltip(button, { label: () => "New File" });
-    fireEvent.pointerOver(clipped);
+    hover(clipped);
     rest();
     expect(pills()).toEqual(["a very long name.md"]);
     fireEvent.pointerEnter(button);
@@ -329,13 +346,59 @@ describe("attachFileTreeNameLabels", () => {
   });
 
   it("takes its pill and its listeners away on detach", () => {
-    fireEvent.pointerOver(clipped);
+    hover(clipped);
     rest();
     expect(pills()).toHaveLength(1);
     detach();
     expect(pills()).toEqual([]);
-    fireEvent.pointerOver(clipped2);
+    hover(clipped2);
     rest();
     expect(pills()).toEqual([]);
+    fireEvent.pointerMove(clipped2, newPosition());
+    rest();
+    expect(pills()).toEqual([]);
+  });
+
+  it("keeps the focus label when a row slides under a resting pointer", () => {
+    const resting = newPosition();
+    fireEvent.pointerMove(tree, resting);
+    fireEvent.focusIn(clipped);
+    rest();
+    expect(pills()).toEqual(["a very long name.md"]);
+    fireEvent.pointerOver(clipped2, resting);
+    fireEvent.pointerMove(clipped2, resting);
+    rest();
+    expect(pills()).toEqual(["a very long name.md"]);
+    fireEvent.pointerOver(clipped2, newPosition());
+    expect(pills()).toEqual(["another long name.md"]);
+  });
+
+  it("does not label the row that slides under a resting pointer after a scroll", () => {
+    hover(clipped);
+    rest();
+    expect(pills()).toEqual(["a very long name.md"]);
+    const still = newPosition();
+    fireEvent.pointerMove(clipped, still);
+    fireEvent.scroll(scroller);
+    expect(pills()).toEqual([]);
+    fireEvent.pointerOver(clipped2, still);
+    fireEvent.pointerMove(clipped2, still);
+    rest();
+    expect(pills()).toEqual([]);
+    fireEvent.pointerMove(clipped2, newPosition());
+    rest();
+    expect(pills()).toEqual(["another long name.md"]);
+  });
+
+  it("takes the first pointer event as the pointer's position only", () => {
+    detach();
+    ({ detach, scroller, tree } = mount());
+    const row = addRow(tree, "a very long name.md", { clipped: true });
+    fireEvent.pointerOver(row, newPosition());
+    rest();
+    expect(pills()).toEqual([]);
+    fireEvent.pointerMove(row, newPosition());
+    rest();
+    expect(pills()).toEqual(["a very long name.md"]);
   });
 });

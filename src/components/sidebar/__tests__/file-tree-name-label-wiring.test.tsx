@@ -21,6 +21,20 @@ import { FileTree } from "../FileTree";
 const row = (): HTMLElement =>
   document.querySelector('[data-tree-path="/r/a-very-long-name.md"]')!;
 
+let moves = 0;
+
+/**
+ * A pointer arriving on `el` the way the engine delivers it. The first `pointermove` only records where the
+ * pointer is, which the controller needs after every (re)attach; `pointerover` and `pointermove` then come at
+ * a position the pointer has not been at.
+ */
+function hover(el: HTMLElement): void {
+  fireEvent.pointerMove(el, { clientX: ++moves, clientY: 10 });
+  const at = { clientX: ++moves, clientY: 10 };
+  fireEvent.pointerOver(el, at);
+  fireEvent.pointerMove(el, at);
+}
+
 describe("FileTree name labels (§4.3)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -46,7 +60,7 @@ describe("FileTree name labels (§4.3)", () => {
 
   it("labels a row of the real tree", () => {
     render(<FileTree />);
-    fireEvent.pointerOver(row());
+    hover(row());
     act(() => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });
@@ -58,14 +72,14 @@ describe("FileTree name labels (§4.3)", () => {
     render(<FileTree />);
     fireEvent.contextMenu(row());
     expect(document.querySelector(".file-tree-context-menu")).not.toBeNull();
-    fireEvent.pointerOver(row());
+    hover(row());
     act(() => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });
     expect(screen.queryByRole("tooltip")).toBeNull();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(document.querySelector(".file-tree-context-menu")).toBeNull();
-    fireEvent.pointerOver(row());
+    hover(row());
     act(() => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });
@@ -77,7 +91,7 @@ describe("FileTree name labels (§4.3)", () => {
     fireEvent.contextMenu(row());
     fireEvent.click(screen.getByText("Move to…"));
     expect(document.querySelector(".move-modal")).not.toBeNull();
-    fireEvent.pointerOver(row());
+    hover(row());
     act(() => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });
@@ -86,7 +100,7 @@ describe("FileTree name labels (§4.3)", () => {
       key: "Escape",
     });
     expect(document.querySelector(".move-modal")).toBeNull();
-    fireEvent.pointerOver(row());
+    hover(row());
     act(() => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });
@@ -95,7 +109,7 @@ describe("FileTree name labels (§4.3)", () => {
 
   it("takes the label away when the tree unmounts", () => {
     const { unmount } = render(<FileTree />);
-    fireEvent.pointerOver(row());
+    hover(row());
     act(() => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });
@@ -114,7 +128,7 @@ describe("FileTree name labels (§4.3)", () => {
       useFileStore.setState({ loadError: null });
     });
     expect(document.querySelector(".file-tree")).not.toBeNull();
-    fireEvent.pointerOver(row());
+    hover(row());
     act(() => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });
@@ -123,7 +137,7 @@ describe("FileTree name labels (§4.3)", () => {
 
   it("labels the tree that comes back after a load error replaces a tree that was labeled", () => {
     render(<FileTree />);
-    fireEvent.pointerOver(row());
+    hover(row());
     act(() => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });
@@ -138,7 +152,7 @@ describe("FileTree name labels (§4.3)", () => {
     act(() => {
       useFileStore.setState({ loadError: null });
     });
-    fireEvent.pointerOver(row());
+    hover(row());
     act(() => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });

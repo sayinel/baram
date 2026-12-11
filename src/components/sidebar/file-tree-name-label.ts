@@ -5,6 +5,12 @@
 // 왜 포커스로 뜬 라벨은 스크롤에 지지 않는가: 화살표 이동은 `scrollIntoView` 를 먼저 부르므로(`FileTree.tsx`
 // 의 roving focus effect) 라벨이 뜨기 전이나 뜬 직후에 스크롤 이벤트가 온다. 행이 스크롤된 요소의 세로 범위
 // 안에 있으면 자리만 다시 잡고, 범위 밖으로 밀려났을 때만 떠난다.
+// 왜 `pointerover`·`pointermove` 를 자리로 거르는가: 직전 포인터 이벤트와 같은 자리(`clientX`·`clientY`)에서 온
+// 이벤트는 사용자가 가리킨 것이 아니라 내용이 움직이지 않는 포인터 밑으로 밀려온 것이다. 스크롤 약 100ms 뒤에 WebKit 이
+// 포인터가 그대로인 자리에서 지금 그 밑에 있는 행으로 `pointerover` 와 `pointermove` 를 보낸다. 그래서 자리가 같으면
+// 자리만 적고 멈춘다(첫 이벤트도 자리만 적는다). 근거의 경계: 2026-12-11 macOS 26 의 WKWebView 에서 창이 활성인
+// 채로, 포인터는 눌렀다 떼서 놓고 스크롤은 `scrollTop` 과 `scrollIntoView` 로 냈을 때 쟀다 — 휠 스크롤이나
+// Windows · Linux 웹뷰에서는 재지 않았다.
 import { isTextClipped } from "../../utils/text-clipped";
 import { createPill } from "../tooltip-core";
 
@@ -30,6 +36,8 @@ export function attachFileTreeNameLabels(
   let pressed = false;
   let pressTimer: null | ReturnType<typeof setTimeout> = null;
   let detached = false;
+  /** Where the last pointer event on the tree was. Null until the first one. */
+  let pointer: null | { x: number; y: number } = null;
 
   const leave = () => {
     pill.hide();
@@ -96,7 +104,12 @@ export function attachFileTreeNameLabels(
     return found && found !== tree && tree.contains(found) ? found : null;
   };
 
-  const onPointerOver = (event: PointerEvent) => {
+  const onPointer = (event: PointerEvent) => {
+    const pointing =
+      pointer !== null &&
+      (pointer.x !== event.clientX || pointer.y !== event.clientY);
+    pointer = { x: event.clientX, y: event.clientY };
+    if (!pointing) return;
     if (event.buttons !== 0) return;
     const next = rowOf(event.target);
     if (next && next === row) {
@@ -140,7 +153,8 @@ export function attachFileTreeNameLabels(
     if (cause === "focus") leave();
   };
 
-  tree.addEventListener("pointerover", onPointerOver);
+  tree.addEventListener("pointerover", onPointer);
+  tree.addEventListener("pointermove", onPointer);
   tree.addEventListener("pointerleave", onPointerLeave);
   tree.addEventListener("pointerdown", onPointerDown);
   tree.addEventListener("focusin", onFocusIn);
@@ -149,7 +163,8 @@ export function attachFileTreeNameLabels(
   return () => {
     if (detached) return;
     detached = true;
-    tree.removeEventListener("pointerover", onPointerOver);
+    tree.removeEventListener("pointerover", onPointer);
+    tree.removeEventListener("pointermove", onPointer);
     tree.removeEventListener("pointerleave", onPointerLeave);
     tree.removeEventListener("pointerdown", onPointerDown);
     tree.removeEventListener("focusin", onFocusIn);
