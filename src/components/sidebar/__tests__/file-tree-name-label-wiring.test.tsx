@@ -15,6 +15,10 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 }));
 vi.mock("../../../utils/text-clipped", () => ({ isTextClipped: () => true }));
 
+import {
+  __resetFileDecorations,
+  applyDecorations,
+} from "../../../plugins/file-decorations/file-decoration-store";
 import { useEditorStore } from "../../../stores/editor/editor";
 import { useFileStore } from "../../../stores/file/file";
 import { SHOW_DELAY_MS } from "../../tooltip-core";
@@ -79,6 +83,7 @@ describe("FileTree name labels (§4.3)", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    __resetFileDecorations();
   });
 
   it("labels a row of the real tree", () => {
@@ -212,6 +217,74 @@ describe("FileTree name labels (§4.3)", () => {
       vi.advanceTimersByTime(SHOW_DELAY_MS);
     });
     expect(screen.getByRole("tooltip").textContent).toBe("a-very-long-name.md");
+  });
+
+  it("labels a filter result of the real tree with its name and path", () => {
+    useFileStore.setState({
+      fileTree: [
+        {
+          children: [
+            {
+              isDir: false,
+              name: "deep-long-name.md",
+              path: "/r/notes/deep-long-name.md",
+            },
+          ],
+          isDir: true,
+          name: "notes",
+          path: "/r/notes",
+        },
+        {
+          isDir: false,
+          name: "root-long-name.md",
+          path: "/r/root-long-name.md",
+        },
+      ],
+    });
+    render(<FileTree />);
+    fireEvent.change(document.querySelector(".file-tree-search-input")!, {
+      target: { value: "long-name" },
+    });
+    const result = (name: string): HTMLElement =>
+      [...document.querySelectorAll(".file-tree-results .file-tree-name")]
+        .find((n) => n.firstChild?.textContent === name)!
+        .closest<HTMLElement>(".file-tree-item")!;
+    hover(result("deep-long-name.md"));
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe(
+      "deep-long-name.md\nnotes/deep-long-name.md",
+    );
+    // At the vault root the path is the name: one line.
+    hover(result("root-long-name.md"));
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe("root-long-name.md");
+  });
+
+  it("puts a plugin's line under the name on a row of the real tree", () => {
+    expect(
+      applyDecorations("tree-badges", "Tree Badges", [
+        {
+          decoration: { badge: "1", tooltip: "1 open task" },
+          where: { absolute: "/r/a-very-long-name.md" },
+        },
+      ]),
+    ).toBeNull();
+    render(<FileTree />);
+    hover(row());
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe(
+      "a-very-long-name.md\nTree Badges: 1 open task",
+    );
+    // The line reaches the label as data, not as a native tooltip on the row.
+    expect(
+      row().querySelector(".file-tree-row-body")!.hasAttribute("title"),
+    ).toBe(false);
   });
 
   it("takes the label away when the tree unmounts", () => {

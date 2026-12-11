@@ -288,6 +288,12 @@ describe("attachFileTreeNameLabels", () => {
     expect(pills()).toEqual(["a.md\nnotes/deep/a.md"]);
   });
 
+  it("labels a root-level filter result with its name once", () => {
+    hover(addResult(tree, "a long root name.md", "a long root name.md", true));
+    rest();
+    expect(pills()).toEqual(["a long root name.md"]);
+  });
+
   it("shows nothing for a row that holds a rename input", () => {
     const row = addRow(tree, "long.md", {
       clipped: true,
@@ -373,6 +379,20 @@ describe("attachFileTreeNameLabels", () => {
     fireEvent.pointerMove(clipped2, newPosition());
     rest();
     expect(pills()).toEqual([]);
+  });
+
+  it("removes the document scroll listener it added, on detach", () => {
+    const added = vi.spyOn(document, "addEventListener");
+    const removed = vi.spyOn(document, "removeEventListener");
+    hover(clipped);
+    rest();
+    expect(pills()).toHaveLength(1);
+    detach();
+    // Each scroll registration as [listener, capture], in call order.
+    const scrolls = (calls: unknown[][]): unknown[][] =>
+      calls.filter(([type]) => type === "scroll").map((c) => [c[1], c[2]]);
+    expect(scrolls(added.mock.calls)).toHaveLength(1);
+    expect(scrolls(removed.mock.calls)).toEqual(scrolls(added.mock.calls));
   });
 
   it("keeps the focus label when a row slides under a resting pointer", () => {

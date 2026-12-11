@@ -196,9 +196,11 @@ function rowLabel(
     const first = [...name.childNodes].find(
       (n) => n.nodeType === Node.TEXT_NODE,
     );
-    return isClipped(name)
-      ? `${first?.textContent ?? ""}\n${resultPath.textContent ?? ""}`
-      : "";
+    if (!isClipped(name)) return "";
+    const shown = first?.textContent ?? "";
+    const where = resultPath.textContent ?? "";
+    // A file at the vault root has its name as its path: one line, not the same text twice.
+    return where === shown ? shown : `${shown}\n${where}`;
   }
   const lines: string[] = [];
   if (name && isClipped(name) && name.textContent) lines.push(name.textContent);
