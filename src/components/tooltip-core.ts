@@ -198,10 +198,13 @@ export function createPill(): Pill {
     document.body.append(pill);
     releasePlacement = placePill(target, pill, placement, fallbackPlacements);
     // ‼️ Registered HERE, not when a handle is made, and this is a performance property rather
-    // than tidiness. There is one of these per code block in the document, so binding at attach
-    // put N document-level keydown listeners in front of every keystroke — against a 16ms
-    // typing budget, in a file that can hold hundreds of code blocks. At most one pill exists
-    // at a time (the shared slot guarantees it), so at most one listener should.
+    // than tidiness. Each code block in the document makes two handles: its view calls
+    // `attachTooltip` itself (`code-block-node-view.ts`) and through `createCodeBlockCopyButton`
+    // (`code-block-copy-button.ts`) — the two `attachTooltip(` call sites outside tests and this
+    // file, counted 2026-12-11. Binding at attach would put 2N document-level keydown listeners
+    // in front of every keystroke for N code blocks — against a 16ms typing budget, in a file
+    // that can hold hundreds of code blocks. At most one pill exists at a time (the shared slot
+    // guarantees it), so at most one listener should.
     document.addEventListener("keydown", onKeyDown);
   };
 

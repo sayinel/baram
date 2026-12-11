@@ -33,7 +33,8 @@
   transition: opacity 80ms ease-out;
 }
 
-/* A label of several lines (a cut name, then one line per plugin decoration) keeps its line breaks. */
+/* A label of several lines keeps its line breaks: a cut name, then one line per plugin decoration,
+   or a filter result's name, then its path. */
 .tooltip-multiline {
   white-space: pre-line;
 }

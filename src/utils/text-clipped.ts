@@ -4,7 +4,8 @@
 // 잰 것이다 (2026-12-10): "…" 를 그린 16행 중 scrollWidth > clientWidth 가 false 를 준 행은 11개였다 —
 // 10행은 1px 미만으로 넘쳤고, 1행은 이름이 맞고 안쪽 블록이 잘렸다.
 // 왜 허용 오차를 두지 않는가: 측정은 macOS 26.6.2 WKWebView 에서 했다 (2026-12-10). 0.00012px
-// 넘친 행도 "…" 를 그렸고, 0.01px 허용치는 그런 8행 중 6행을 놓쳤다.
+// 넘친 행도 "…" 를 그렸고, 같은 날 같은 웹뷰에서 한 두 번째 측정에서 "…" 를 그린 8행 중 6행을
+// 0.01px 허용치는 놓쳤다.
 export function isTextClipped(el: HTMLElement): boolean {
   const range = document.createRange();
   range.selectNodeContents(el);
