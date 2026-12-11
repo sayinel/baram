@@ -87,7 +87,7 @@ Yes. Each vault (or plain folder) you open appears as a tab in the **Context Tab
 
 ### A long file name is cut off in the file tree. How do I see all of it?
 
-Rest the pointer on the row. When a name does not fit, the full name appears in a label beside the sidebar, or under the row when the window has no room beside it. A row whose name fits shows no label, unless a plugin has added a note to that row; the label then shows the note. Moving through the tree with the arrow keys shows the same label for the row you land on. You can also drag the sidebar's edge to make it wider.
+Rest the pointer on the row. When a name does not fit, the full name appears in a label beside the sidebar, or under the row when the window has no room beside it. A row whose name fits shows no label, unless a plugin has put a mark on that row; the label then names the plugin and gives its note, or its badge when it has no note. Moving through the tree with the arrow keys shows the same label for the row you land on. You can also drag the sidebar's edge to make it wider.
 
 ### Why does Baram ask permission before opening a folder?
 
