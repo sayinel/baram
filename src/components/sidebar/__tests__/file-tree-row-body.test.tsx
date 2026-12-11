@@ -42,6 +42,7 @@ describe("FileTreeRowBody (D8)", () => {
     const { container } = row();
     const body = container.querySelector(".file-tree-row-body")!;
     expect(body.getAttribute("title")).toBeNull();
+    expect(body.hasAttribute("data-decoration-title")).toBe(false);
     expect(body.querySelector(".file-tree-name")?.textContent).toBe("a.md");
     expect(body.querySelector(".file-tree-git-badge-modified")).not.toBeNull();
     expect(body.querySelector(".file-tree-plugin-badge")).toBeNull();
@@ -69,7 +70,10 @@ describe("FileTreeRowBody (D8)", () => {
     });
     const { container } = row();
     const body = container.querySelector(".file-tree-row-body")!;
-    expect(body.getAttribute("title")).toBe("A: 1\nB: 2\nC: third");
+    expect(body.getAttribute("title")).toBeNull();
+    expect(body.getAttribute("data-decoration-title")).toBe(
+      "A: 1\nB: 2\nC: third",
+    );
     const end = body.querySelector(".file-tree-row-end")!;
     expect([...end.children].map((c) => c.className)).toEqual([
       "file-tree-plugin-badge",

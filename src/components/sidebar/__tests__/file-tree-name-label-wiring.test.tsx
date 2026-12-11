@@ -1,0 +1,74 @@
+// §4.3 — the real file tree hands its rows to the name label controller, and takes it back while a menu or
+// the move modal is open. jsdom has no layout, so the clip check is replaced by one that always says "cut".
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
+  writeText: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: vi.fn().mockResolvedValue(undefined),
+  revealItemInDir: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../../../utils/text-clipped", () => ({ isTextClipped: () => true }));
+
+import { useEditorStore } from "../../../stores/editor/editor";
+import { useFileStore } from "../../../stores/file/file";
+import { SHOW_DELAY_MS } from "../../tooltip-core";
+import { FileTree } from "../FileTree";
+
+const row = (): HTMLElement =>
+  document.querySelector('[data-tree-path="/r/a-very-long-name.md"]')!;
+
+describe("FileTree name labels (§4.3)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useFileStore.setState({
+      rootPath: "/r",
+      fileTree: [
+        {
+          name: "a-very-long-name.md",
+          path: "/r/a-very-long-name.md",
+          isDir: false,
+        },
+      ],
+      expandedDirs: new Set<string>(),
+      tagFilter: null,
+      loadError: null,
+    });
+    useEditorStore.setState({ tabs: [], activeTabId: null });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("labels a row of the real tree", () => {
+    render(<FileTree />);
+    fireEvent.pointerOver(row());
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe("a-very-long-name.md");
+    expect(row().hasAttribute("aria-label")).toBe(false);
+  });
+
+  it("shows no label while the context menu is open, and labels again once it closes", () => {
+    render(<FileTree />);
+    fireEvent.contextMenu(row());
+    expect(document.querySelector(".file-tree-context-menu")).not.toBeNull();
+    fireEvent.pointerOver(row());
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.querySelector(".file-tree-context-menu")).toBeNull();
+    fireEvent.pointerOver(row());
+    act(() => {
+      vi.advanceTimersByTime(SHOW_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip").textContent).toBe("a-very-long-name.md");
+  });
+});

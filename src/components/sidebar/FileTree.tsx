@@ -30,6 +30,7 @@ import {
   IconNewFolder,
 } from "./file-tree-icons";
 import { someSelectedIsDir } from "./file-tree-multi-ops";
+import { attachFileTreeNameLabels } from "./file-tree-name-label";
 import { fileMenuTargets, fileTreePluginItems } from "./file-tree-plugin-menu";
 import { ancestorDirs } from "./file-tree-reveal";
 import { DRAG_EXPAND_DELAY_MS } from "./file-tree-types";
@@ -206,6 +207,15 @@ export function FileTree(): React.JSX.Element {
       shouldStealFocusRef.current = false;
     }
   }, [focusedPath]);
+
+  // --- Full-name labels on rows whose text is cut; detached while a menu or the move modal is open ---
+  const labelsActive =
+    Boolean(rootPath) && contextMenu === null && moveModalSources === null;
+  useEffect(() => {
+    const tree = treeRef.current;
+    if (!labelsActive || !tree) return;
+    return attachFileTreeNameLabels(tree);
+  }, [labelsActive]);
 
   // --- Close context menu on click outside or Escape ---
   useEffect(() => {
