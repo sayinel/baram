@@ -55,7 +55,14 @@ vi.mock("../../../ipc/invoke", async (importOriginal) => ({
       disk.set(path, rename(disk.get(path) ?? ""));
       if (tagRename.echoFirst) watcherReports(path);
     }
-    return { filesModified: tagRename.paths.length, occurrencesReplaced: 1 };
+    // #838 The answer names the notes it rewrote, the ones it left, and the ones it could not read.
+    return {
+      filesModified: tagRename.paths.length,
+      occurrencesReplaced: 1,
+      skippedFiles: [],
+      uncheckedFiles: [],
+      updatedFiles: [...tagRename.paths],
+    };
   },
   replaceSearchMatches: (text: string) => Promise.resolve(rename(text)),
   searchFiles: () =>
@@ -218,7 +225,7 @@ async function renameTagInPanel(beforeEnter = () => {}) {
   fireEvent.change(input, { target: { value: "new" } });
   beforeEnter();
   fireEvent.keyDown(input, { key: "Enter" });
-  await screen.findByText(/^Renamed #old → #new/);
+  await screen.findByText(/^Renamed #old to #new/);
   if (!tagRename.echoFirst) {
     await act(async () => {
       for (const path of tagRename.paths) watcherReports(path);

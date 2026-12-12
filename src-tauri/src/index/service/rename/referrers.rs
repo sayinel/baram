@@ -65,23 +65,24 @@ pub(super) fn named_only_for_own_references(
 /// Queue each rewritten referrer, with the content it holds now, into the
 /// indexes among `keys` that cover it (`keys_covering`), each spelled that
 /// index's way (Mutation::apply_to). Both renames pass `Referrers::holding_keys`,
-/// including contexts whose indexes were built for the judgement.
+/// including contexts whose indexes were built for the judgement. A referrer
+/// with no content is gone: it is removed (#838, `RewriteBatch::contents`).
 pub(super) async fn queue_rewritten(
     per_key: &mut HashMap<String, Vec<Mutation>>,
     ctx_mgr: &ContextManager,
     keys: &[String],
-    contents: Vec<(PathBuf, String)>,
+    contents: Vec<(PathBuf, Option<String>)>,
 ) {
     for (identity, content) in contents {
         let covering = keys_covering(ctx_mgr, keys, &identity.to_string_lossy()).await;
-        push_for_keys(
-            per_key,
-            &covering,
-            &Mutation::Update {
+        let mutation = match content {
+            Some(content) => Mutation::Update {
                 path: identity,
                 content,
             },
-        );
+            None => Mutation::Remove { path: identity },
+        };
+        push_for_keys(per_key, &covering, &mutation);
     }
 }
 
@@ -104,7 +105,11 @@ pub(super) struct RewriteBatch {
     /// Adding it here "for symmetry" queues a second `Update` for that path.
     /// Both carry the same content, so applying them leaves the index as one
     /// would — which is why the mistake would not announce itself.
-    pub(super) contents: Vec<(PathBuf, String)>,
+    ///
+    /// #838 A referrer whose rewrite was refused because it changed since it
+    /// was read is here too, with what it holds now — `None` when it is gone —
+    /// so the index follows the disk even where the watcher missed the change.
+    pub(super) contents: Vec<(PathBuf, Option<String>)>,
 }
 
 /// What `rewrite` made of one referrer: the content to write, and whether it
@@ -146,9 +151,10 @@ pub(super) enum Unchanged<'a> {
 /// contexts among `dirs` that cover it (`contexts_covering`) — the roots its
 /// references are judged under. A referrer that cannot be read, that no
 /// context among `dirs` covers (whatever `unchanged` says), that resolves
-/// outside `dirs`, or that cannot be written is reported in `skipped`;
-/// nothing here fails the rename, because the caller is past its point of
-/// no return.
+/// outside `dirs`, that changed since it was read (#838,
+/// `fs::write_file_if_unchanged`), or that cannot be written is reported in
+/// `skipped`; nothing here fails the rename, because the caller is past its
+/// point of no return.
 pub(super) async fn rewrite_referrers(
     referring_files: &[String],
     own_path: &str,
@@ -224,13 +230,37 @@ pub(super) async fn rewrite_referrers(
             result.skipped.push(ref_path.clone());
             continue;
         };
-        // Atomic write (§3.6: tmp → rename)
-        if let Err(e) = crate::fs::write_file(ref_path, &new_content).await {
-            log::warn!(
-                "rename: {ref_path} could not be rewritten, its links are left as they are: {e}"
-            );
-            result.skipped.push(ref_path.clone());
-            continue;
+        // Atomic write (§3.6: tmp → rename), only over the text read above (#838).
+        match crate::fs::write_file_if_unchanged(
+            ref_path,
+            crate::fs::Expected::Content(&content),
+            &new_content,
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(crate::fs::FsError::ChangedSinceRead(_)) => {
+                log::warn!(
+                    "rename: {ref_path} changed since it was read, its links are left as they are"
+                );
+                result.skipped.push(ref_path.clone());
+                // Not followed, and not waited on (`fs::read_note_now`): what replaced the file
+                // may be a link to another note or a FIFO.
+                let now = match crate::fs::read_note_now(ref_path).await {
+                    Ok(now) => now,
+                    // Unreadable now: the index keeps what it read last.
+                    Err(_) => continue,
+                };
+                result.contents.push((identity, now));
+                continue;
+            }
+            Err(e) => {
+                log::warn!(
+                    "rename: {ref_path} could not be rewritten, its links are left as they are: {e}"
+                );
+                result.skipped.push(ref_path.clone());
+                continue;
+            }
         }
         result.updated.push(ref_path.clone());
         if left_behind {
@@ -239,7 +269,7 @@ pub(super) async fn rewrite_referrers(
             );
             result.skipped.push(ref_path.clone());
         }
-        result.contents.push((identity, new_content));
+        result.contents.push((identity, Some(new_content)));
     }
     result
 }
