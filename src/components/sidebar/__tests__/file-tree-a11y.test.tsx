@@ -163,15 +163,17 @@ describe("FileTree focus-steal on tab-sync vs. keyboard nav (§4.4)", () => {
     expect(document.activeElement).toBe(rowB);
   });
 
-  // Regression guard for the stale-ref reopening of the focus-steal bug:
-  // a keyboard action can arm shouldStealFocusRef = true WITHOUT changing
-  // focusedPath (e.g. ArrowDown at the bottom boundary -- nextPath() returns
-  // the same path there). The focus effect's dep is [focusedPath], so it
-  // never reruns to consume+reset the ref. If a later, unrelated tab-sync
-  // change flips focusedPath, it must NOT inherit that stale armed ref.
+  // Pins: after an arrow key that moves nothing, an unrelated tab-sync puts DOM focus on neither row.
+  // Two mechanisms keep this, and each is enough alone: the keyboard hook does not call `onFocusMove`
+  // for a key that moves nothing, so nothing arms `shouldStealFocusRef`; and the tab-sync effect sets
+  // that ref to false before it sets `focusedPath`. Of three mutations of FileTree.tsx run against
+  // this test (2026-12-11) — the tab-sync effect's reset removed, the tree's keydown handler arming
+  // the ref on every Arrow key, and both at once — only both at once make it fail, at the
+  // `not.toBe(rowA)` after the tab-sync. The arming alone fails "a click after an arrow key that
+  // moved nothing leaves DOM focus on the tree" instead.
   it("경계에서 포커스 이동 없는 키보드 동작 이후 tab-sync가 발생해도 DOM 포커스를 훔치지 않는다", () => {
-    // Start already on the LAST visible row (b.md) so ArrowDown is a
-    // boundary no-op: it arms the ref but focusedPath stays "/r/b.md".
+    // Start on the LAST visible row (b.md): ArrowDown there moves nothing,
+    // so focusedPath stays "/r/b.md" and nothing is armed.
     useEditorStore.setState({ activeTabId: "t2" });
     render(<FileTree />);
     const tree = screen.getByRole("tree", { name: "File tree" });
@@ -182,10 +184,8 @@ describe("FileTree focus-steal on tab-sync vs. keyboard nav (§4.4)", () => {
     expect(document.activeElement).not.toBe(rowB);
 
     // Unrelated tab-sync (wikilink click, Quick Switcher, journal, ...)
-    // switches the active tab back to a.md. Pre-fix, this consumes the
-    // leftover stale `true` from the boundary ArrowDown above and steals
-    // DOM focus into row a.md even though the user never keyboard-navigated
-    // there.
+    // switches the active tab back to a.md, so focusedPath becomes
+    // "/r/a.md". DOM focus must land on neither row.
     act(() => {
       useEditorStore.setState({ activeTabId: "t1" });
     });
@@ -193,5 +193,25 @@ describe("FileTree focus-steal on tab-sync vs. keyboard nav (§4.4)", () => {
     const rowA = screen.getByText("a.md").closest('[role="treeitem"]')!;
     expect(document.activeElement).not.toBe(rowA);
     expect(document.activeElement).not.toBe(rowB);
+  });
+
+  it("a click after an arrow key that moved nothing leaves DOM focus on the tree", () => {
+    // The clicked row is a folder: `handleDirClick` changes no tab, so the tab-sync effect, which clears
+    // `shouldStealFocusRef`, does not run between the click and the focus effect.
+    useFileStore.setState({
+      fileTree: [
+        { children: [], isDir: true, name: "docs", path: "/r/docs" },
+        { name: "a.md", path: "/r/a.md", isDir: false },
+        { name: "b.md", path: "/r/b.md", isDir: false },
+      ],
+    });
+    useEditorStore.setState({ activeTabId: "t2" }); // b.md, the last row
+    render(<FileTree />);
+    const tree = screen.getByRole("tree", { name: "File tree" });
+
+    fireEvent.keyDown(tree, { key: "ArrowDown" });
+    fireEvent.click(screen.getByText("docs").closest('[role="treeitem"]')!);
+
+    expect(document.activeElement).toBe(document.querySelector(".file-tree"));
   });
 });

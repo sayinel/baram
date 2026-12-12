@@ -43,8 +43,12 @@ export function FileTreeRowBody({
   );
   const badges = decoration?.badges ?? [];
   return (
-    // D8 — the hover text names each plugin, including one whose badge does not fit.
-    <div className="file-tree-row-body" title={decoration?.title}>
+    // D8 — the decoration text names each plugin, including one whose badge does not fit. It is data, not a
+    // native `title`: the file tree's name label (`file-tree-name-label.ts`) reads it into its own pill.
+    <div
+      className="file-tree-row-body"
+      data-decoration-title={decoration?.title}
+    >
       {decoration?.icon === undefined ? (
         <span aria-hidden="true" className="file-tree-icon">
           {entry.isDir ? <IconFolder /> : getFileIcon(entry.name)}
