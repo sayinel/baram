@@ -48,6 +48,23 @@ describe("createPill", () => {
     vi.restoreAllMocks();
   });
 
+  it("says a show is pending only while it waits out the delay", () => {
+    expect(pill.isPending()).toBe(false);
+    pill.show(a, () => "full name.md");
+    expect(pill.isPending()).toBe(true);
+    vi.advanceTimersByTime(SHOW_DELAY_MS);
+    expect(pill.isPending()).toBe(false);
+    expect(pill.isShowing()).toBe(true);
+    pill.show(b, () => "other.md"); // warm: opens at once
+    expect(pill.isPending()).toBe(false);
+    pill.hide();
+    vi.setSystemTime(Date.now() + 60_000); // cold again
+    pill.show(a, () => "full name.md");
+    expect(pill.isPending()).toBe(true);
+    pill.hide();
+    expect(pill.isPending()).toBe(false);
+  });
+
   it("waits out the delay, then shows the words with the extra class", () => {
     pill.show(a, () => "full name.md", {
       className: "tooltip-multiline",

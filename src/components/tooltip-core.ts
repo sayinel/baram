@@ -40,6 +40,8 @@ export interface AttachTooltipOptions {
 /** One imperative pill: the delay, the shared slot, the DOM node and its Escape key. */
 export interface Pill {
   hide(): void;
+  /** True while a `show` waits out the delay; false once its pill appears or the show is dropped. */
+  isPending(): boolean;
   /** True once the pill is in the document; false while it waits out the delay. */
   isShowing(): boolean;
   /** Place the pill again — its anchor moved. Does nothing unless a pill is showing. */
@@ -216,6 +218,7 @@ export function createPill(): Pill {
 
   return {
     hide,
+    isPending: () => timer !== null,
     isShowing: () => pill !== null,
     reposition: () => {
       if (!pill || !anchor) return;

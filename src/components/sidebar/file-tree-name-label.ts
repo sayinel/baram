@@ -19,6 +19,21 @@
 // 트리는 창의 왼쪽 가장자리에 활동 표시줄 뒤로 붙어 있어 왼쪽 후보에는 자리가 없을 수 있으므로, 그 뒤에 행 아래와 위를 둔다.
 // 근거의 경계: 2026-12-11 WKWebView 에서 앱 스타일시트로, 활동 표시줄 48px 뒤에 사이드바 260px 인 640px 폭 창에서
 // 쟀다 — 오른쪽에 놓은 340px 라벨이 창 가장자리를 15px 넘었다.
+// 왜 라벨이 걸린 행의 상자와 창 크기를 지켜보는가: 라벨의 자리는 행의 상자와 뷰포트 크기로 정해지고, 둘은 스크롤 없이도
+// 바뀐다 — 사이드바 폭, 창 크기, 위쪽 행의 추가 · 삭제. 그때 스크롤과 같게 다룬다: 포인터로 뜬 라벨은 떠나고, 포커스로 뜬
+// 라벨은 글을 다시 정하고 자리를 다시 잡다가, 할 말이 없어졌거나 행이 보이는 범위 밖이면 떠난다. 감시는 floating-ui 의
+// `autoUpdate` 다. 알림은 "바뀌었을 수 있다" 일 뿐이다 — `autoUpdate` 는 걸자마자 한 번 알린다 — 그래서 행의 상자와 뷰포트
+// 크기를 마지막으로 본 값과 견줘 같으면 버린다. 자리 감시는 행의 상자에 맞춘 IntersectionObserver 이므로 스크롤로 행이
+// 움직여도 이 알림이 온다(`observeMove`, @floating-ui/dom 1.8.0 소스에서 읽은 것): 포커스로 뜬 라벨은 `onScroll` 과 여기서
+// 한 번씩, 같은 자리에 놓인다. 자리 감시가 못 보는 이동은 `use-table-toolbar-relayout.ts` 의 주석이 적는다(같은 `autoUpdate`
+// 의 자리 감시다). 근거의 경계: 2026-12-12 macOS 26.6.2 의 디버그 앱에서 본 것은 고치기 전이다 — 포커스 라벨이 뜬 채 구분선을
+// 끌거나, 위에 파일을 만들거나, Window > Zoom 을 하면 라벨이 옛 자리에 남았다. 고친 뒤는 jsdom 시험(가짜 관찰자)과
+// floating-ui 소스로 확인했고, 실제 웹뷰에서는 보지 않았다.
+// 왜 할 말이 없는 행은 포인터가 들어갔을 때만 기억하는가: 기억하는 것은 포인터가 그 행 위에서 움직일 때마다 다시 재지 않기
+// 위해서다. 포커스에는 그런 반복이 없고, 기억해 두면 그 뒤 이름이 잘린 행에 포인터가 와도 "이미 본 행" 이라 재지 않는다.
+// 남는 빈틈: 포인터가 머문 채 할 말 없던 행이 잘리게 되면, 포인터가 그 행을 벗어났다 돌아와야 뜬다.
+import { autoUpdate, getOverflowAncestors } from "@floating-ui/dom";
+
 import { isTextClipped } from "../../utils/text-clipped";
 import { createPill } from "../tooltip-core";
 
@@ -35,11 +50,18 @@ export function attachFileTreeNameLabels(
   { isClipped = isTextClipped }: NameLabelOptions = {},
 ): () => void {
   const pill = createPill();
-  /** The row the pointer or focus is in, and what put it there. Kept while its pill is hidden by Escape or a press. */
+  /**
+   * The row the pointer or focus is in, and what put it there. Kept while its pill is hidden by Escape or a
+   * press. A row with nothing to say is kept for the pointer only.
+   */
   let row: HTMLElement | null = null;
   let cause: Cause | null = null;
   /** Bound only while the current row has label text. */
   let unbindRow: (() => void) | null = null;
+  /** The words last hung on the current row; empty when it has none. */
+  let words = "";
+  /** {@link layoutKey} of the current row when its label was last placed or checked. */
+  let seen = "";
   /** Suppresses the focus a press delivers. Dropped by the next task, like `attachTooltip`'s `pressed`. */
   let pressed = false;
   let pressTimer: null | ReturnType<typeof setTimeout> = null;
@@ -53,6 +75,31 @@ export function attachFileTreeNameLabels(
     unbindRow = null;
     row = null;
     cause = null;
+    words = "";
+    seen = "";
+  };
+
+  /** Show `text` beside `on`: after the delay, or at once when it replaces a label that was showing. */
+  const hang = (on: HTMLElement, text: string) => {
+    words = text;
+    pill.show(on, () => text, {
+      className: "tooltip-multiline",
+      fallbackPlacements: ["left", "bottom-start", "top-start"],
+      placement: "right",
+    });
+  };
+
+  const onLayout = () => {
+    // A label that Escape, a press or another pill closed is left closed.
+    if (!row || !(pill.isShowing() || pill.isPending())) return;
+    const now = layoutKey(row);
+    if (now === seen) return;
+    seen = now;
+    const text =
+      cause === "focus" && isInView(row) ? rowLabel(row, isClipped) : "";
+    if (!text) leave();
+    else if (text === words) pill.reposition();
+    else hang(row, text);
   };
 
   const onScroll = (event: Event) => {
@@ -90,20 +137,20 @@ export function attachFileTreeNameLabels(
 
   const enter = (next: HTMLElement, why: Cause) => {
     leave();
+    const text = rowLabel(next, isClipped);
+    if (!text && why === "focus") return;
     row = next;
     cause = why;
-    const text = rowLabel(next, isClipped);
     if (!text) return;
-    pill.show(next, () => text, {
-      className: "tooltip-multiline",
-      fallbackPlacements: ["left", "bottom-start", "top-start"],
-      placement: "right",
-    });
+    seen = layoutKey(next);
+    hang(next, text);
     document.addEventListener("scroll", onScroll, true);
     observer.observe(tree, { childList: true, subtree: true });
+    const unwatch = watchLayout(next, onLayout);
     unbindRow = () => {
       document.removeEventListener("scroll", onScroll, true);
       observer.disconnect();
+      unwatch();
     };
   };
 
@@ -184,6 +231,35 @@ export function attachFileTreeNameLabels(
   };
 }
 
+/**
+ * Whether part of `row` lies, top to bottom, inside the viewport and inside each element floating-ui
+ * lists as an overflow ancestor of it. `getOverflowAncestors` (@floating-ui/utils 0.2.12) lists an
+ * ancestor whose computed `overflow`, on either axis, is `auto`, `scroll`, `overlay`, `hidden` or
+ * `clip`, and whose `display` is neither `inline` nor `contents`. What covers the row, and clipping
+ * by other means, is not looked at.
+ */
+function isInView(row: HTMLElement): boolean {
+  const { bottom, top } = row.getBoundingClientRect();
+  if (bottom <= 0 || top >= document.documentElement.clientHeight) return false;
+  return getOverflowAncestors(row).every((box) => {
+    if (!(box instanceof Element)) return true;
+    const edges = box.getBoundingClientRect();
+    return bottom > edges.top && top < edges.bottom;
+  });
+}
+
+/**
+ * What a label's place depends on — its row's box and the viewport's size — as one value to compare.
+ * The viewport is read as the root element's client box. floating-ui places against
+ * `visualViewport` where there is one (`getViewportRect`, @floating-ui/dom 1.8.0); a change of that
+ * alone is not seen here.
+ */
+function layoutKey(row: HTMLElement): string {
+  const { height, left, top, width } = row.getBoundingClientRect();
+  const { clientHeight, clientWidth } = document.documentElement;
+  return [left, top, width, height, clientWidth, clientHeight].join(" ");
+}
+
 /** The label's lines for a row, joined with a newline; empty when the row has nothing to say. */
 function rowLabel(
   row: HTMLElement,
@@ -208,4 +284,22 @@ function rowLabel(
     ?.dataset.decorationTitle;
   if (decoration) lines.push(decoration);
   return lines.join("\n");
+}
+
+/**
+ * Call `onChange` after each report that `el`'s box or the window's size may have changed. The
+ * returned stop ends the reports; one already queued when it is called still arrives.
+ *
+ * ‼️ The report is read in a microtask, not inside floating-ui's call. `observeMove`'s `refresh`
+ * builds its next IntersectionObserver AFTER it reports a move (@floating-ui/dom 1.8.0, read
+ * 2026-12-12), so a stop called from inside the report leaves that observer on `el`.
+ *
+ * The window's `resize` arrives through that same position watch, so the ancestor listeners are off:
+ * with them on, every watch walks up `el`'s ancestors reading computed styles.
+ */
+function watchLayout(el: HTMLElement, onChange: () => void): () => void {
+  return autoUpdate(el, null, () => queueMicrotask(onChange), {
+    ancestorResize: false,
+    ancestorScroll: false,
+  });
 }
