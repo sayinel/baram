@@ -30,6 +30,7 @@ import {
   IconNewFolder,
 } from "./file-tree-icons";
 import { someSelectedIsDir } from "./file-tree-multi-ops";
+import { attachFileTreeNameLabels } from "./file-tree-name-label";
 import { fileMenuTargets, fileTreePluginItems } from "./file-tree-plugin-menu";
 import { ancestorDirs } from "./file-tree-reveal";
 import { DRAG_EXPAND_DELAY_MS } from "./file-tree-types";
@@ -97,7 +98,17 @@ export function FileTree(): React.JSX.Element {
   // §4.4 Roving-tabindex bookkeeping (focusedPath state) happens on every
   // active-tab change; imperatively stealing real DOM focus must only
   // happen when the change originated from keyboard nav, not tab-sync.
+  // The one place that arms it is `armFocusSteal`, which the keyboard hook
+  // calls (`onFocusMove`) when a key is about to move the focused row to a
+  // different row. That key changes focusedPath, so the roving focus effect
+  // runs and clears the ref. An arrow key that moves nothing (e.g. ArrowDown
+  // on the last row, ArrowLeft on a root-level file, an ArrowRight that
+  // expands a folder) does not arm it, so the next setFocusedPath — a
+  // click's, say — finds nothing armed.
   const shouldStealFocusRef = useRef(false);
+  const armFocusSteal = useCallback((): void => {
+    shouldStealFocusRef.current = true;
+  }, []);
 
   // --- Hooks ---
   const {
@@ -163,6 +174,7 @@ export function FileTree(): React.JSX.Element {
       toggleExpandedDir,
       selectSingle,
       selectRange,
+      onFocusMove: armFocusSteal,
       onOpenFile: (path) => {
         void actions.openInNewTab(path);
       },
@@ -206,6 +218,22 @@ export function FileTree(): React.JSX.Element {
       shouldStealFocusRef.current = false;
     }
   }, [focusedPath]);
+
+  // --- Full-name labels on rows whose text is cut ---
+  // Attached while the `.file-tree` container is rendered, detached while the context menu or the move
+  // modal is open. The two early returns below (`loadError` → FolderAccessError, no `rootPath` → the
+  // "No folder open" view) decide whether the container is rendered, so this condition must follow them:
+  // a new early return that replaces the container needs its own term here.
+  const labelsActive =
+    !loadError &&
+    Boolean(rootPath) &&
+    contextMenu === null &&
+    moveModalSources === null;
+  useEffect(() => {
+    const tree = treeRef.current;
+    if (!labelsActive || !tree) return;
+    return attachFileTreeNameLabels(tree);
+  }, [labelsActive]);
 
   // --- Close context menu on click outside or Escape ---
   useEffect(() => {
@@ -256,7 +284,6 @@ export function FileTree(): React.JSX.Element {
         return;
       }
       if (!renamingPath) {
-        if (e.key.startsWith("Arrow")) shouldStealFocusRef.current = true;
         handleNavKeyDown(e);
       }
     },

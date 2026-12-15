@@ -15,6 +15,8 @@ export interface UseFileTreeKeyboardArgs {
   expandDir: (path: string) => void;
   expandedDirs: Set<string>;
   navEntries: NavEntry[];
+  /** Called when a key is about to move the focused row to a different row, before the state update. */
+  onFocusMove: () => void;
   onOpenFile: (path: string) => void;
   rootPath: string;
   selectRange: (targetPath: string, visiblePaths: string[]) => void;
@@ -41,6 +43,7 @@ export function useFileTreeKeyboard(
     toggleExpandedDir,
     selectSingle,
     selectRange,
+    onFocusMove,
     onOpenFile,
   } = args;
   const [focusedPath, setFocusedPath] = useState<null | string>(null);
@@ -48,11 +51,12 @@ export function useFileTreeKeyboard(
   const moveFocus = useCallback(
     (target: null | string, shift: boolean): void => {
       if (!target) return;
+      if (target !== focusedPath) onFocusMove();
       setFocusedPath(target);
       if (shift) selectRange(target, visiblePaths);
       else selectSingle(target);
     },
-    [selectRange, selectSingle, visiblePaths],
+    [focusedPath, onFocusMove, selectRange, selectSingle, visiblePaths],
   );
 
   const handleNavKeyDown = useCallback(

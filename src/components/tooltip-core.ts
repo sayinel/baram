@@ -37,6 +37,38 @@ export interface AttachTooltipOptions {
   placement?: Placement;
 }
 
+/** One imperative pill: the delay, the shared slot, the DOM node and its Escape key. */
+export interface Pill {
+  hide(): void;
+  /** True while a `show` waits out the delay; false once its pill appears or the show is dropped. */
+  isPending(): boolean;
+  /** True once the pill is in the document; false while it waits out the delay. */
+  isShowing(): boolean;
+  /** Place the pill again — its anchor moved. Does nothing unless a pill is showing. */
+  reposition(): void;
+  /**
+   * Arm a pill for `anchor`: it appears after the delay, or at once inside the warm window. `text` is
+   * read when the pill appears, and an empty string shows nothing. Replaces this handle's pending or
+   * showing pill.
+   */
+  show(anchor: HTMLElement, text: () => string, options?: PillOptions): void;
+}
+
+/** What {@link Pill.show} takes besides the anchor and the words. */
+export interface PillOptions {
+  /** A class beside `tooltip` on the pill. */
+  className?: string;
+  /**
+   * Where the pill goes when `placement` does not fit, tried in order. A placement on the other
+   * axis is taken only when the pill fits on neither side of its preferred axis; sticking out
+   * along the anchor (above or below it, for a side placement) is left to `shift`. Left out,
+   * floating-ui's default applies: the opposite side.
+   */
+  fallbackPlacements?: Placement[];
+  /** Defaults to "top". */
+  placement?: Placement;
+}
+
 /**
  * When the last visible tooltip hid, shared by every trigger — see the file header.
  */
@@ -62,74 +94,24 @@ export function attachTooltip(
   el: HTMLElement,
   { label, placement = "top" }: AttachTooltipOptions,
 ): () => void {
-  const token = {};
-  let pill: HTMLDivElement | null = null;
-  let timer: null | ReturnType<typeof setTimeout> = null;
-  let releasePlacement: (() => void) | null = null;
+  const pill = createPill();
   /** See `Tooltip.tsx`'s `pressedRef`: suppresses the focus a press delivers, and only that. */
   let pressed = false;
   let pressTimer: null | ReturnType<typeof setTimeout> = null;
 
   const hide = () => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    releasePlacement?.();
-    releasePlacement = null;
-    if (pill) {
-      stampHidden();
-      pill.remove();
-      pill = null;
-      document.removeEventListener("keydown", onKeyDown);
-    }
-    releasePill(token);
-  };
-
-  const reveal = () => {
-    const text = label();
-    if (!text) return;
-    claimPill(token, hide);
-    pill = document.createElement("div");
-    pill.className = "tooltip";
-    pill.setAttribute("role", "tooltip");
-    pill.textContent = text;
-    document.body.append(pill);
-    releasePlacement = placePill(el, pill, placement);
-    // ‼️ Registered HERE, not at attach, and this is a performance property rather than
-    // tidiness. There is one of these per code block in the document, so binding at attach
-    // put N document-level keydown listeners in front of every keystroke — against a 16ms
-    // typing budget, in a file that can hold hundreds of code blocks. At most one pill exists
-    // at a time (the shared slot guarantees it), so at most one listener should.
-    document.addEventListener("keydown", onKeyDown);
+    pill.hide();
   };
 
   const show = () => {
-    if (pressed || pill) return;
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
+    if (pressed || pill.isShowing()) return;
     // The accessible name is refreshed here, not at attach: the pill is only in the DOM while
     // it shows, so without a name on the trigger an icon-only button is nameless to a screen
     // reader for all the time it is not hovered.
     const text = label();
     if (!text) return;
     el.setAttribute("aria-label", text);
-    if (isWarm()) {
-      reveal();
-      return;
-    }
-    timer = setTimeout(() => {
-      timer = null;
-      reveal();
-    }, SHOW_DELAY_MS);
-  };
-
-  // WCAG 1.4.13 Dismissible — hover content must be dismissible without moving the pointer.
-  // Bound only while a pill is up; `reveal` says why.
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") hide();
+    pill.show(el, label, { placement });
   };
 
   const onPointerDown = () => {
@@ -172,6 +154,93 @@ export function claimPill(token: object, hide: () => void): void {
   currentOwner = { hide, token };
 }
 
+/**
+ * Make one pill that is driven by hand. Each handle has its own slot token, so two handles evict
+ * one another, and `<Tooltip>` pills, like any two triggers.
+ */
+export function createPill(): Pill {
+  const token = {};
+  let pill: HTMLDivElement | null = null;
+  let anchor: HTMLElement | null = null;
+  let placement: Placement = "top";
+  let fallbackPlacements: Placement[] | undefined;
+  let timer: null | ReturnType<typeof setTimeout> = null;
+  let releasePlacement: (() => void) | null = null;
+
+  const hide = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    releasePlacement?.();
+    releasePlacement = null;
+    if (pill) {
+      stampHidden();
+      pill.remove();
+      pill = null;
+      document.removeEventListener("keydown", onKeyDown);
+    }
+    anchor = null;
+    releasePill(token);
+  };
+
+  const reveal = (
+    target: HTMLElement,
+    text: () => string,
+    className: string | undefined,
+  ) => {
+    const words = text();
+    if (!words) return;
+    claimPill(token, hide);
+    anchor = target;
+    pill = document.createElement("div");
+    pill.className = className ? `tooltip ${className}` : "tooltip";
+    pill.setAttribute("role", "tooltip");
+    pill.textContent = words;
+    document.body.append(pill);
+    releasePlacement = placePill(target, pill, placement, fallbackPlacements);
+    // ‼️ Registered HERE, not when a handle is made, and this is a performance property rather
+    // than tidiness. Each code block in the document makes two handles: its view calls
+    // `attachTooltip` itself (`code-block-node-view.ts`) and through `createCodeBlockCopyButton`
+    // (`code-block-copy-button.ts`) — the two `attachTooltip(` call sites outside tests and this
+    // file, counted 2026-12-11. Binding at attach would put 2N document-level keydown listeners
+    // in front of every keystroke for N code blocks — against a 16ms typing budget, in a file
+    // that can hold hundreds of code blocks. At most one pill exists at a time (the shared slot
+    // guarantees it), so at most one listener should.
+    document.addEventListener("keydown", onKeyDown);
+  };
+
+  // WCAG 1.4.13 Dismissible — hover content must be dismissible without moving the pointer.
+  // Bound only while a pill is up; `reveal` says why.
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") hide();
+  };
+
+  return {
+    hide,
+    isPending: () => timer !== null,
+    isShowing: () => pill !== null,
+    reposition: () => {
+      if (!pill || !anchor) return;
+      releasePlacement?.();
+      releasePlacement = placePill(anchor, pill, placement, fallbackPlacements);
+    },
+    show: (target, text, options = {}) => {
+      hide();
+      placement = options.placement ?? "top";
+      fallbackPlacements = options.fallbackPlacements;
+      if (isWarm()) {
+        reveal(target, text, options.className);
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        reveal(target, text, options.className);
+      }, SHOW_DELAY_MS);
+    },
+  };
+}
+
 /** Whether a label may open with no delay because another one just closed. */
 export function isWarm(): boolean {
   return Date.now() - lastHiddenAt < WARM_WINDOW_MS;
@@ -188,10 +257,17 @@ export function placePill(
   trigger: HTMLElement,
   floating: HTMLElement,
   placement: Placement,
+  fallbackPlacements?: Placement[],
 ): () => void {
   let cancelled = false;
   void computePosition(trigger, floating, {
-    middleware: [offset(OFFSET_PX), flip(), shift({ padding: OFFSET_PX })],
+    middleware: [
+      offset(OFFSET_PX),
+      fallbackPlacements
+        ? flip({ crossAxis: "alignment", fallbackPlacements })
+        : flip(),
+      shift({ padding: OFFSET_PX }),
+    ],
     placement,
     // Must match `position: fixed` in tooltip.css. Left at the default "absolute", floating-ui
     // resolves the offset parent to the window and ADDS window scroll to the result — inert

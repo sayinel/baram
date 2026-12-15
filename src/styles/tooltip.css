@@ -33,6 +33,12 @@
   transition: opacity 80ms ease-out;
 }
 
+/* A label of several lines keeps its line breaks: a cut name, then one line per plugin decoration,
+   or a filter result's name, then its path. */
+.tooltip-multiline {
+  white-space: pre-line;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tooltip {
     transition: none;
