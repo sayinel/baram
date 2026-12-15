@@ -232,6 +232,20 @@
       "description": "watcher 가 알린 경로 묶음으로 링크 인덱스를 지금 디스크에 맞춘다 — 노트는 다시 읽고, 그 밖의 파일은 링크 대상으로, 디렉터리는 비우고 다시 채우고, 없는 경로는 그 아래를 뺀다. 숨김 · SKIP_DIRS · symlink 는 건드리지 않는다. 읽기 답이 바뀌었을 수 있는 context id(contexts — 프런트가 vault:changed 로 알린다)와 링크 인덱스가 바뀌었는지(linksChanged — 프런트가 백링크 · 그래프를 다시 읽는다), 묶음의 노트 경로(notes)와 이름 없이 노트가 들고 났을 수 있는지(treeChanged — 둘 다 프런트가 §34 언링크드 멘션 검색을 다시 돌릴지 정한다)를 돌려준다(스펙 0072 §5.4)"
     },
     {
+      "name": "rescan_index",
+      "input": {
+        "root": "string",
+        "paths": "string[] | null"
+      },
+      "output": "IndexRescanAnswer",
+      "module": "index",
+      "spec": "§393",
+      "phase": 3,
+      "milestone": "M11",
+      "status": "implemented",
+      "description": "issue 824 — watcher 가 이벤트를 놓쳤을 때(file:rescan) 그 감시 root 를 같은 watcher 에 다시 watch 한 뒤, root 와 어느 쪽으로든 겹치는 디렉터리 context 가운데 live index 가 있는 것을 디스크에서 다시 build 한다(coalesce 없이, 진행 중인 첫 build 는 publish 를 기다린 뒤). paths 가 있으면(알림이 실은 경로) 그 경로가 닿는 context 만 다시 build 한다 — root 가 경로 아래에 있거나, 경로가 root 아래이고 그 context 의 walk 가 건너뛰지 않는 곳일 때. 경로는 감시 root 표기 아래의 위치를 canonical 감시 root 에 붙여 판정하고, 경로 자체를 풀지 않는다(알림 뒤 링크로 바뀐 폴더를 따라가지 않게). paths 가 null 이거나 비었거나, 감시 root 표기 밖이거나 .. 성분이 있는 경로가 하나라도 있으면 겹치는 context 를 모두 다시 build 한다. 다시 watch 가 실패하면 아무것도 다시 build 하지 않고 Err 를 돌려준다(프런트 batcher 가 backoff 뒤 다시 묻는다). 답은 IndexRescanAnswer 로, sync_index_paths 의 IndexSyncAnswer 필드(다시 build 한 context 가 있으면 linksChanged · treeChanged 가 참, notes 는 비어 있음)에 retry 를 더한다. 어떤 context 의 rebuild 가 실패하면 그 context 는 답에서 빠지고, 그 root 표기가 아직 등록된 폴더로 풀리면 같은 walker 로 다시 걸어, root 가 없거나(NotFound · NotADirectory) 읽을 권한이 없는 폴더(PermissionDenied)로 실패하면 다시 해도 같으므로 retry 는 거짓, 그 밖의 오류이거나 다시 걸어 성공하면 retry 가 참이다. 다른 폴더로 풀리면(링크가 바뀜) 걷지 않고 retry 는 거짓이다. 프런트 batcher 는 retry 면 그 root 전체를 backoff 뒤 다시 묻고, 연속 VAULT_RESCAN_RETRY_LIMIT 번까지만 묻는다. 그 root 의 새 file:rescan 은 횟수를 되돌린다"
+    },
+    {
       "name": "rename_file_with_links",
       "input": {
         "oldPath": "string",
@@ -2203,6 +2217,18 @@
       "phase": 1,
       "milestone": "M2",
       "description": "파일 삭제 감지"
+    },
+    {
+      "name": "file:rescan",
+      "payload": {
+        "root": "string",
+        "paths": "string[]?"
+      },
+      "module": "fs",
+      "spec": "§393",
+      "phase": 3,
+      "milestone": "M11",
+      "description": "issue 824 — OS 가 watcher 이벤트를 버렸다는 notify 의 알림(EventKind::Other + Flag::Rescan: macOS FSEvents MustScanSubDirs, Linux inotify 대기열 넘침, Windows 버퍼 넘침). watch_dir 에 넘긴 감시 root 하나를 싣고, 알림이 경로를 실었고 이벤트를 버렸다는 표시(notify 의 info 가 rescan 으로 시작)가 없으면 그 경로들을 paths 로 싣는다(macOS FSEvents 가 이벤트를 합친 폴더). 경로가 없거나 버렸다는 표시가 있으면 paths 를 싣지 않고 root 전체를 다시 읽게 한다. 메인 창의 useVaultChangeSync 가 듣고 root 마다 paths 를 합쳐(paths 가 없거나 빈 알림이 하나라도 있으면 root 전체) rescan_index 를 부른다. 다른 청취자(열린 탭, 파일 트리, task, git 배지)는 아직 듣지 않는다"
     },
     {
       "name": "file:open-request",

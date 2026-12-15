@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type {
   BacklinkEntry,
+  IndexRescanAnswer,
   IndexStats,
   IndexSyncAnswer,
   IndexSyncPath,
@@ -67,6 +68,22 @@ export async function renameNamespace(
 
 export async function updateFileIndex(filePath: string): Promise<void> {
   return invoke<void>("update_file_index", { filePath });
+}
+
+/**
+ * issue 824 The watcher at `root` lost events: watch `root` again on that watcher and rebuild
+ * every link index it could have fed, or only those `paths` can reach when the notice named them.
+ * Answers like `syncIndexPaths`, naming the contexts rebuilt, and with `retry` when a rebuild
+ * failed in a way that may pass.
+ */
+export async function rescanIndex(
+  root: string,
+  paths?: string[],
+): Promise<IndexRescanAnswer> {
+  return invoke<IndexRescanAnswer>("rescan_index", {
+    paths: paths ?? null,
+    root,
+  });
 }
 
 /**

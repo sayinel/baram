@@ -9,7 +9,9 @@ pub use copy_dir::{copy_dir_all, CopyDirReport};
 pub use walk_rules::{is_hidden_name, is_note_name, is_skipped_relative};
 
 use crate::commands::fs_cmd::FileEntry;
-use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{
+    event::ModifyKind, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher,
+};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::UNIX_EPOCH;
@@ -24,7 +26,8 @@ pub enum FsError {
     ReadError(#[from] std::io::Error),
     /// §387 A directory could not be listed. Unlike `ReadError`, this says WHICH one: a
     /// walk over a vault fails as a whole on the first folder it cannot read, and with
-    /// only an `io::Error` in hand the caller cannot tell the user where.
+    /// only an `io::Error` in hand the caller cannot tell the user where. A folder that is
+    /// gone by the time the walk reads it is not one of them (`gone_is_empty`, issue 824).
     ///
     /// ‼️ The Display embeds an absolute path. The direct callers of the two walkers in
     /// `src-tauri/src` other than `cli` — `tag`, `task` and `index::extractor` — flatten
@@ -85,7 +88,10 @@ pub async fn collect_all_files(root: &Path, files: &mut Vec<PathBuf>) -> Result<
         };
         if metadata.is_dir() {
             if !SKIP_DIRS.contains(&name.as_str()) {
-                Box::pin(collect_all_files(&entry.path(), files)).await?;
+                let dir = entry.path();
+                #[cfg(test)]
+                before_entering(&dir);
+                gone_is_empty(Box::pin(collect_all_files(&dir, files)).await)?;
             }
         } else if metadata.is_file() {
             files.push(entry.path());
@@ -116,13 +122,57 @@ pub async fn collect_md_files(root: &Path, files: &mut Vec<PathBuf>) -> Result<(
 
         if metadata.is_dir() {
             if !SKIP_DIRS.contains(&name.as_str()) {
-                Box::pin(collect_md_files(&entry.path(), files)).await?;
+                let dir = entry.path();
+                #[cfg(test)]
+                before_entering(&dir);
+                gone_is_empty(Box::pin(collect_md_files(&dir, files)).await)?;
             }
         } else if metadata.is_file() && is_note_name(&name) {
             files.push(entry.path());
         }
     }
     Ok(())
+}
+
+/// issue 824: what walking into a directory its parent just listed gave, with a directory that
+/// is gone by the time it is read — removed (`NotFound`), or a file put in its place
+/// (`NotADirectory`) — walked as an empty one. A `git checkout` deletes folders while a rebuild
+/// walks them (§393), and failing the whole walk for one left the index on its old state. A walk
+/// whose root is gone, and a folder that cannot be read for another reason (§387, a permission),
+/// still fail. Only the entered directory's own read comes back here as gone: each level already
+/// took its own children's.
+fn gone_is_empty(walked: Result<(), FsError>) -> Result<(), FsError> {
+    match walked {
+        Err(FsError::ReadDir { path, source })
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            log::warn!(
+                "issue 824 walk: {} went away before it was read; skipped: {source}",
+                path.display()
+            );
+            Ok(())
+        }
+        walked => walked,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// issue 824: runs on each directory a walker is about to enter, after its parent listed
+    /// it — where a test takes the directory away, as a `git checkout` can. `#[tokio::test]`
+    /// runs on a current-thread runtime, so a test sees only the hook it set.
+    pub(crate) static BEFORE_ENTERING: std::cell::Cell<Option<fn(&Path)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn before_entering(dir: &Path) {
+    if let Some(hook) = BEFORE_ENTERING.with(std::cell::Cell::get) {
+        hook(dir);
+    }
 }
 
 /// Validate a user-supplied path: reject null bytes and non-absolute paths.
@@ -981,8 +1031,16 @@ pub async fn extract_zip(zip_path: &str, output_dir: &str) -> Result<Vec<String>
     .map_err(|e| FsError::ReadError(std::io::Error::other(e.to_string())))?
 }
 
+/// issue 824: the watcher's config. `CORE` leaves out the access kinds notify's default adds
+/// (open, close). Nothing here reads them — `heard_for` answers them with nothing — and on Linux
+/// each is a queue entry, so the app's own reads (a build walks every note) pushed the queue
+/// toward overflow. A rescan notice (`EventKind::Other`) passes every mask.
+fn watcher_config() -> notify::Config {
+    notify::Config::default().with_event_kinds(EventKindMask::CORE)
+}
+
 /// 디렉토리 감시 시작 — notify crate 기반
-/// file:changed, file:created, file:deleted 이벤트를 프론트엔드로 emit
+/// file:changed, file:created, file:deleted, file:rescan(issue 824) 이벤트를 프론트엔드로 emit
 ///
 /// Returns the watcher, which must be kept alive by the caller.
 /// Dropping the returned watcher closes the internal channel, causing the
@@ -994,8 +1052,8 @@ pub fn start_watching(
     let path = path.to_string();
     let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
 
-    let mut watcher: RecommendedWatcher = Watcher::new(tx, notify::Config::default())
-        .map_err(|e| FsError::WatchError(e.to_string()))?;
+    let mut watcher: RecommendedWatcher =
+        Watcher::new(tx, watcher_config()).map_err(|e| FsError::WatchError(e.to_string()))?;
 
     watcher
         .watch(Path::new(&path), RecursiveMode::Recursive)
@@ -1006,50 +1064,103 @@ pub fn start_watching(
     // in managed state. When the managed state drops the watcher, the internal
     // tx is dropped, rx becomes disconnected, and this thread exits on its own.
     std::thread::spawn(move || {
-        for event in rx.into_iter().flatten() {
-            for event_path in &event.paths {
-                let path_str = event_path.to_string_lossy().to_string();
-
-                // Skip .tmp files (atomic write intermediates)
-                if path_str.ends_with(".tmp") {
-                    continue;
-                }
-
-                // Skip internal directories to prevent event floods
-                // (e.g., git operations can generate hundreds of .git/ events)
-                if path_str.contains("/.git/")
-                    || path_str.contains("/.baram/")
-                    || path_str.contains("/node_modules/")
-                    || path_str.contains("/.next/")
-                    || path_str.contains("/__pycache__/")
-                {
-                    continue;
-                }
-
-                for heard in heard_for(&event.kind, event_path) {
-                    let _ = match heard {
-                        Heard::Created { is_dir } => app_handle.emit(
-                            "file:created",
-                            serde_json::json!({ "path": path_str, "isDir": is_dir }),
-                        ),
-                        Heard::Deleted => {
-                            app_handle.emit("file:deleted", serde_json::json!({ "path": path_str }))
-                        }
-                        Heard::Changed { mtime, origin } => app_handle.emit(
-                            "file:changed",
-                            serde_json::json!({
-                                "path": path_str,
-                                "mtime": mtime,
-                                "origin": origin.as_str(),
-                            }),
-                        ),
-                    };
-                }
+        for result in rx {
+            for (event, payload) in outgoing_for(result, &path) {
+                let _ = app_handle.emit(event, payload);
             }
         }
     });
 
     Ok(watcher)
+}
+
+/// The events one notify result becomes, for the watcher rooted at `root`.
+///
+/// issue 824: when the OS drops events — FSEvents `MustScanSubDirs`, an inotify queue overflow,
+/// a Windows buffer overflow — notify sends `EventKind::Other` flagged `Rescan`, with no path on
+/// Linux and Windows and possibly an ancestor of the watch (`/`) on macOS. It becomes ONE
+/// `file:rescan` naming the watch root as `watch_dir` was given it (`rescan_payload`), and the
+/// index recovers from it by rebuilding (`commands::index_cmd::rescan_index`). Before this, a
+/// rescan notice reached `heard_for` only through its paths and was answered with nothing, so
+/// the changes it stood for never reached the index. A notify error is logged; it used to be
+/// dropped unseen.
+fn outgoing_for(
+    result: notify::Result<Event>,
+    root: &str,
+) -> Vec<(&'static str, serde_json::Value)> {
+    let event = match result {
+        Ok(event) => event,
+        Err(e) => {
+            log::warn!("watcher under {root}: {e}");
+            return Vec::new();
+        }
+    };
+    if event.need_rescan() {
+        return vec![("file:rescan", rescan_payload(&event, root))];
+    }
+    let mut out = Vec::new();
+    for event_path in &event.paths {
+        let path_str = event_path.to_string_lossy().to_string();
+
+        // Skip .tmp files (atomic write intermediates)
+        if path_str.ends_with(".tmp") {
+            continue;
+        }
+
+        // Skip internal directories to prevent event floods
+        // (e.g., git operations can generate hundreds of .git/ events)
+        if path_str.contains("/.git/")
+            || path_str.contains("/.baram/")
+            || path_str.contains("/node_modules/")
+            || path_str.contains("/.next/")
+            || path_str.contains("/__pycache__/")
+        {
+            continue;
+        }
+
+        for heard in heard_for(&event.kind, event_path) {
+            out.push(match heard {
+                Heard::Created { is_dir } => (
+                    "file:created",
+                    serde_json::json!({ "path": path_str, "isDir": is_dir }),
+                ),
+                Heard::Deleted => ("file:deleted", serde_json::json!({ "path": path_str })),
+                Heard::Changed { mtime, origin } => (
+                    "file:changed",
+                    serde_json::json!({
+                        "path": path_str,
+                        "mtime": mtime,
+                        "origin": origin.as_str(),
+                    }),
+                ),
+            });
+        }
+    }
+    out
+}
+
+/// issue 824: `file:rescan`'s payload for a rescan notice — the watch root, and the paths the
+/// notice names, when they say where the loss was. `FSEvents.h` (macOS SDK) asks a client that
+/// gets `MustScanSubDirs` to rescan the directory the event names and all its children: events
+/// may have been coalesced there (its example: events in `/Users/jsmith/Music` and
+/// `/Users/jsmith/Pictures` sent as one at `/Users/jsmith`). `rescan_index` then rebuilds only
+/// the indexes such a path can reach, and a `.git/` folder reaches none. `paths` is left out —
+/// the whole root is read again — when the notice names none (inotify, Windows), or when it
+/// says events were dropped: with the `UserDropped` or `KernelDropped` flag `FSEvents.h` asks
+/// for a full scan of every directory the stream monitors. notify spells those two as an `info`
+/// starting `rescan` (`rescan: user dropped`, `rescan: kernel dropped`); any other `info`
+/// (FSEvents' `is: clone`) leaves the paths in.
+fn rescan_payload(event: &Event, root: &str) -> serde_json::Value {
+    let dropped = event.info().is_some_and(|info| info.starts_with("rescan"));
+    if dropped || event.paths.is_empty() {
+        return serde_json::json!({ "root": root });
+    }
+    let paths: Vec<String> = event
+        .paths
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    serde_json::json!({ "root": root, "paths": paths })
 }
 
 /// What the frontend hears about one path of one watcher event.
@@ -1336,7 +1447,9 @@ mod tests {
     }
 
     /// §387 A walk fails as a whole on the first directory it cannot list; the error
-    /// has to say which one. Unix only: the fixture is a permission bit.
+    /// has to say which one. Unix only: the fixture is a permission bit. A directory that is
+    /// gone when the walk reads it is skipped instead (the test below); this one also fails if
+    /// that skip widens to every error.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_walk_that_fails_names_the_directory_it_could_not_read() {
@@ -1365,6 +1478,68 @@ mod tests {
             match result {
                 Err(FsError::ReadDir { path, .. }) => assert_eq!(path, locked, "{walker}"),
                 other => panic!("{walker}: expected ReadDir for {locked:?}, got {other:?}"),
+            }
+        }
+    }
+
+    /// issue 824: a folder that goes away between its parent's listing and its own read — a
+    /// `git checkout` deleting it, or putting a file where it was — is walked as an empty one,
+    /// and the walk goes on. Fails if either walker stops skipping a gone folder (the walk
+    /// fails with `ReadDir`), or if `NotADirectory` is not taken as gone (the `replaced` row).
+    /// The file put in the folder's place is not collected: the parent listed a directory there.
+    /// That is accepted, not wanted — the watcher's event for the new file brings it in.
+    #[tokio::test]
+    async fn a_folder_gone_before_the_walk_reads_it_is_walked_as_empty() {
+        fn take_away(dir: &Path) {
+            let name = dir.file_name().and_then(|n| n.to_str());
+            if matches!(name, Some("removed" | "replaced")) {
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+            if name == Some("replaced") {
+                std::fs::write(dir, "a file now").unwrap();
+            }
+        }
+        /// Takes the hook off even when an assertion below fails.
+        struct Unhook;
+        impl Drop for Unhook {
+            fn drop(&mut self) {
+                BEFORE_ENTERING.with(|hook| hook.set(None));
+            }
+        }
+        BEFORE_ENTERING.with(|hook| hook.set(Some(take_away)));
+        let _unhook = Unhook;
+        for gone in ["removed", "replaced"] {
+            let dir = tempfile::TempDir::new().unwrap();
+            std::fs::create_dir_all(dir.path().join(gone).join("deep")).unwrap();
+            std::fs::write(dir.path().join(gone).join("lost.md"), "x").unwrap();
+            std::fs::create_dir_all(dir.path().join("other")).unwrap();
+            std::fs::write(dir.path().join("other").join("b.md"), "x").unwrap();
+            std::fs::write(dir.path().join("a.md"), "x").unwrap();
+            let expected = vec![
+                dir.path().join("a.md"),
+                dir.path().join("other").join("b.md"),
+            ];
+
+            let mut md = Vec::new();
+            let md_walk = collect_md_files(dir.path(), &mut md).await;
+            // The hook took the folder away; a second walker would find no folder to enter.
+            assert!(!dir.path().join(gone).is_dir(), "{gone}: the hook ran");
+            std::fs::remove_file(dir.path().join(gone)).ok();
+            std::fs::create_dir_all(dir.path().join(gone)).unwrap();
+            let mut all = Vec::new();
+            let all_walk = collect_all_files(dir.path(), &mut all).await;
+            assert!(
+                !dir.path().join(gone).is_dir(),
+                "{gone}: the hook ran again"
+            );
+
+            for (walker, walk, mut files) in [
+                ("collect_md_files", md_walk, md),
+                ("collect_all_files", all_walk, all),
+            ] {
+                assert!(walk.is_ok(), "{gone} {walker}: {walk:?}");
+                files.sort();
+                assert_eq!(files, expected, "{gone} {walker}");
             }
         }
     }
@@ -2325,8 +2500,115 @@ mod app_write_tests {
 #[cfg(test)]
 mod heard_tests {
     use super::*;
-    use notify::event::{DataChange, RenameMode};
+    use notify::event::{CreateKind, DataChange, Flag, RenameMode};
     use tempfile::TempDir;
+
+    fn names(out: &[(&'static str, serde_json::Value)]) -> Vec<&'static str> {
+        out.iter().map(|(name, _)| *name).collect()
+    }
+
+    /// issue 824: an inotify queue overflow or a Windows buffer overflow is a rescan notice with
+    /// no path. Fails if the rescan check moves into the per-path loop (nothing goes out) or is
+    /// removed (the notice is `EventKind::Other`, which `heard_for` answers with nothing).
+    #[test]
+    fn a_rescan_notice_without_a_path_is_one_rescan_of_the_watch_root() {
+        let out = outgoing_for(
+            Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)),
+            "/v",
+        );
+        assert_eq!(
+            out,
+            vec![("file:rescan", serde_json::json!({ "root": "/v" }))]
+        );
+    }
+
+    /// FSEvents may name an ancestor of the watch (`/`) or a folder inside it. Either way the
+    /// root goes out once, with the paths it named for `rescan_index` to judge. Fails if the
+    /// notice is fanned out per path, or drops its paths (the rescan would rebuild everything
+    /// for a loss under `.git/`).
+    #[test]
+    fn a_rescan_notice_with_paths_rescans_the_watch_root_once_with_them() {
+        let event = Event::new(EventKind::Other)
+            .set_flag(Flag::Rescan)
+            .add_path("/".into())
+            .add_path("/v/sub".into());
+        assert_eq!(
+            outgoing_for(Ok(event), "/v"),
+            vec![(
+                "file:rescan",
+                serde_json::json!({ "root": "/v", "paths": ["/", "/v/sub"] })
+            )]
+        );
+    }
+
+    /// A notice that says events were dropped asks for the whole root whatever path it names
+    /// (`FSEvents.h`). Fails if the drop flag is not read (`paths` would go out), or if any
+    /// `info` counts as one: the `is: clone` row keeps its paths.
+    #[test]
+    fn a_dropped_events_notice_rescans_the_whole_root() {
+        for (info, whole) in [
+            ("rescan: user dropped", true),
+            ("rescan: kernel dropped", true),
+            ("is: clone", false),
+        ] {
+            let event = Event::new(EventKind::Other)
+                .set_flag(Flag::Rescan)
+                .set_info(info)
+                .add_path("/v/.git".into());
+            let payload = if whole {
+                serde_json::json!({ "root": "/v" })
+            } else {
+                serde_json::json!({ "root": "/v", "paths": ["/v/.git"] })
+            };
+            assert_eq!(
+                outgoing_for(Ok(event), "/v"),
+                vec![("file:rescan", payload)],
+                "{info}"
+            );
+        }
+    }
+
+    /// The positive control for the two above: the same `Other` kind without the flag says
+    /// nothing, so it is the flag that makes the rescan.
+    #[test]
+    fn an_unflagged_other_event_says_nothing() {
+        let event = Event::new(EventKind::Other).add_path("/v/a.md".into());
+        assert!(outgoing_for(Ok(event), "/v").is_empty());
+    }
+
+    /// issue 824: the watcher asks for no access events, and for every core kind. Fails if
+    /// `watcher_config` goes back to `Config::default()`, which adds `ACCESS_OPEN` and
+    /// `ACCESS_CLOSE`, or narrows the mask below `CORE`.
+    #[test]
+    fn the_watcher_asks_for_no_access_events_and_every_core_kind() {
+        let kinds = watcher_config().event_kinds();
+        assert!(!kinds.intersects(EventKindMask::ALL_ACCESS));
+        assert!(kinds.contains(EventKindMask::CORE));
+    }
+
+    #[test]
+    fn a_notify_error_says_nothing() {
+        assert!(outgoing_for(Err(notify::Error::generic("boom")), "/v").is_empty());
+    }
+
+    /// The per-path events still go out through the same function, and the skip list still
+    /// applies. Fails if the move into `outgoing_for` lost either.
+    #[test]
+    fn a_created_note_is_heard_and_a_git_path_is_not() {
+        let d = TempDir::new().unwrap();
+        let note = d.path().join("a.md");
+        std::fs::write(&note, "x").unwrap();
+        // The skip list matches `/.git/` as text, so the path is spelled with `/` here. A Windows
+        // watcher reports `\` separators, which the list has never matched; that predates this
+        // test.
+        let git = std::path::PathBuf::from(format!("{}/.git/index", d.path().display()));
+        let event = Event::new(EventKind::Create(CreateKind::File))
+            .add_path(note.clone())
+            .add_path(git);
+        let out = outgoing_for(Ok(event), &d.path().to_string_lossy());
+        assert_eq!(names(&out), vec!["file:created"]);
+        assert_eq!(out[0].1["path"], note.to_string_lossy().as_ref());
+    }
 
     fn renamed() -> EventKind {
         EventKind::Modify(ModifyKind::Name(RenameMode::Any))

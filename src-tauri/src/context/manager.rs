@@ -443,6 +443,29 @@ impl ContextManager {
             .collect()
     }
 
+    /// issue 824: every directory context (Vault, Folder) that overlaps the tree at `path`, in
+    /// either direction — registered under it, or containing it. A watcher rooted at `path` sees
+    /// changes in both: a vault root watches its own nested registrations (`/v` and `/v/sub`),
+    /// and the parent folder of an out-of-vault tab (`/work`) can hold a vault (`/work/v`).
+    /// Judged on canonical paths like `contexts_containing`, in no set order. Empty when `path`
+    /// does not resolve.
+    pub async fn directory_contexts_overlapping(&self, path: &str) -> Vec<Registered> {
+        let Ok(canonical) = resolve_canonical(path) else {
+            return Vec::new();
+        };
+        let map = self.contexts.read().await;
+        map.values()
+            .filter(|s| {
+                matches!(
+                    s.info.context_type,
+                    ContextType::Vault | ContextType::Folder
+                ) && (canonical.starts_with(&s.canonical_path)
+                    || s.canonical_path.starts_with(&canonical))
+            })
+            .map(ContextState::registered)
+            .collect()
+    }
+
     /// issue 545: the canonical root of the vault or folder context named by
     /// `context_id` — the export's owning context, chosen by the frontend
     /// (`owningDirectoryContext` in src/utils/export/pandoc-image-policy.ts) — when the

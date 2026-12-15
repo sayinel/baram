@@ -199,6 +199,15 @@ export interface IndexSyncAnswer {
   treeChanged: boolean;
 }
 
+/**
+ * issue 824 What `rescan_index` answers: `IndexSyncAnswer` for what the rebuilds changed, and
+ * `retry` when a rebuild failed in a way that may pass, for the batcher to ask again. Rust
+ * `RescanAnswer`.
+ */
+export interface IndexRescanAnswer extends IndexSyncAnswer {
+  retry: boolean;
+}
+
 /** §393 One path the file watcher reported, and whether every event for it in the batch was `file:changed`. */
 export interface IndexSyncPath {
   changedOnly: boolean;
