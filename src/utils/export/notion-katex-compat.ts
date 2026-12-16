@@ -85,12 +85,31 @@ const greekPattern = new RegExp(
 const shortcutKeys = Object.keys(notionShortcuts).sort(
   (a, b) => b.length - a.length,
 );
-const escapedKeys = shortcutKeys.map((k) =>
-  k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-);
+// `CONTROL_WORD_CHAR` is the set of characters KaTeX's lexer reads as one
+// control word after a backslash (`controlWordRegexString` in
+// katex/src/Lexer.ts). The two patterns after it are built from it.
+const CONTROL_WORD_CHAR = "[a-zA-Z@]";
+const controlWordCharPattern = new RegExp(CONTROL_WORD_CHAR);
+const endsInControlWordPattern = new RegExp(`\\\\${CONTROL_WORD_CHAR}+$`);
+// This comment covers the letter branch of the `map` below. A shortcut spelled
+// in letters (`oo`, `inf`, `deg`) matches only with no control-word character
+// on either side. Digits and `_` do not count, unlike the `\b` of
+// `greekPattern`: `90deg` and `x_oo` still match, `axx2` does not.
+// The lookbehind keeps a match from starting inside a control word. A
+// character there follows either the backslash, which `shortcutPattern`
+// refuses, or another control-word character, which this refuses. `\liminf`
+// stays whole only because of it; `\lfloor` is refused by the lookahead as
+// well. The lookahead keeps a match from being the head of a longer word
+// (`info`, `degree`).
+const shortcutAlternatives = shortcutKeys.map((k) => {
+  const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return /^[a-zA-Z]+$/.test(k)
+    ? `(?<!${CONTROL_WORD_CHAR})${escaped}(?!${CONTROL_WORD_CHAR})`
+    : escaped;
+});
 const shortcutPattern =
-  escapedKeys.length > 0
-    ? new RegExp(`(?<!\\\\)(${escapedKeys.join("|")})`, "g")
+  shortcutAlternatives.length > 0
+    ? new RegExp(`(?<!\\\\)(${shortcutAlternatives.join("|")})`, "g")
     : null;
 
 // Commands whose brace argument holds content that must not be substituted
@@ -134,7 +153,23 @@ export function preprocessNotionFormula(formula: string): string {
   let result = masked;
   result = result.replace(greekPattern, "\\$1");
   if (shortcutPattern) {
-    result = result.replace(shortcutPattern, (m) => notionShortcuts[m] || m);
+    result = result.replace(
+      shortcutPattern,
+      (m: string, _group: string, offset: number, source: string) => {
+        const replacement = notionShortcuts[m] || m;
+        const next = source.charAt(offset + m.length);
+        // A control word reads on through the control-word characters after
+        // it: `a<=b` would become the unknown `\leqb`. KaTeX's lexer leaves
+        // the spaces after a control word out of the token
+        // (`controlWordWhitespaceRegexString` in katex/src/Lexer.ts), so the
+        // space ends the name and draws nothing. `\verb|a<=b|` is not lexed
+        // that way: it shows the space, as it already showed the `\leq`.
+        return endsInControlWordPattern.test(replacement) &&
+          controlWordCharPattern.test(next)
+          ? `${replacement} `
+          : replacement;
+      },
+    );
   }
 
   return result.replace(PLACEHOLDER_RE, (_, idx) => regions[Number(idx)]);
