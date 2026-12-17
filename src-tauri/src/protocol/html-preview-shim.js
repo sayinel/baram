@@ -60,6 +60,15 @@
     } catch (err) {
       return null;
     }
+    // Windows maps the local preview scheme to this HTTP origin. Keep
+    // resolved fragments and sibling files inside the sandbox. Never use
+    // document.baseURI as the trust boundary: a page can supply <base>.
+    if (
+      url.origin === "http://baramhtml.localhost" &&
+      new URL(window.location.href).origin === url.origin
+    ) {
+      return null;
+    }
     return url.protocol === "http:" || url.protocol === "https:"
       ? url.href
       : null;

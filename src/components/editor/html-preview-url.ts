@@ -86,6 +86,10 @@ export function htmlPreviewUrl(filePath: string, refreshKey?: number): string {
   const path = filePath
     // Windows paths arrive with backslashes; the URL wants separators either way.
     .replace(/\\/g, "/")
+    // The Windows picker can return a canonical drive path (\\?\D:\...).
+    // Only strip that prefix for absolute drive paths. Otherwise request_path
+    // drops one leading slash and checks /?/D:/... against the asset scope.
+    .replace(/^\/\/\?\/(?=[A-Za-z]:\/)/, "")
     .split("/")
     .map(encodeURIComponent)
     .join("/");

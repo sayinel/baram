@@ -274,6 +274,22 @@ describe("scroll position bridge", () => {
 });
 
 describe("external links", () => {
+  it("keeps local Windows links in the frame and sends web links out", () => {
+    const { doc, click, posted, setHref } = mount(
+      '<a id="lesson" href="#binary">next</a>' +
+        '<a id="file" href="next.html">page</a>' +
+        '<a id="web" href="https://example.com/">source</a>',
+    );
+    const location = "http://baramhtml.localhost/D%3A/Notes/course.html";
+    setHref(location);
+    doc.querySelector("base")!.href = location;
+    expect(click("#lesson").prevented).toBe(false);
+    expect(click("#file").prevented).toBe(false);
+    expect(posted.some((m) => m.type === "open-external")).toBe(false);
+    expect(click("#web").prevented).toBe(true);
+    expect(posted.at(-1)?.url).toBe("https://example.com/");
+  });
+
   it("hands an http(s) anchor to the host instead of navigating", () => {
     const { click, posted } = mount(
       '<a id="x" href="https://example.com/docs">go</a>',

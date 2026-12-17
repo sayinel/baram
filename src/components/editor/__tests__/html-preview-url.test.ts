@@ -45,6 +45,26 @@ describe("htmlPreviewUrl", () => {
     );
   });
 
+  it("maps a Windows verbatim drive path to the same URL as a normal path", () => {
+    const file = String.raw`\\?\D:\My Notes\lesson #1.html`;
+    const url = htmlPreviewUrl(file, 42);
+    expect(url).toBe(
+      "baramhtml://localhost/D%3A/My%20Notes/lesson%20%231.html?v=42",
+    );
+    expect(new URL("assets/quiz.js", url).pathname).toBe(
+      "/D%3A/My%20Notes/assets/quiz.js",
+    );
+    expect(htmlPreviewUrl("//?/d:/demo/a.html")).toBe(
+      htmlPreviewUrl("d:/demo/a.html"),
+    );
+  });
+
+  it("does not mistake a verbatim UNC path for a drive path", () => {
+    expect(htmlPreviewUrl(String.raw`\\?\UNC\server\share\a.html`)).toBe(
+      "baramhtml://localhost//%3F/UNC/server/share/a.html",
+    );
+  });
+
   it("appends the save-driven cache-buster only when there is one", () => {
     expect(htmlPreviewUrl("/a/b.html", 1712)).toBe(
       "baramhtml://localhost/a/b.html?v=1712",
