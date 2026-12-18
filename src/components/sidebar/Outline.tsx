@@ -4,7 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 
 import { useEditorContext } from "../../contexts/editor-context";
-import { revealBlockInActiveEditor } from "../../extensions/plugins/viewport-virtualize";
+import {
+  revealBlockInActiveEditor,
+  scrollRevealedIntoView,
+} from "../../extensions/plugins/viewport-virtualize";
 
 interface HeadingItem {
   level: number;
@@ -65,17 +68,11 @@ export function Outline() {
             editor.commands.focus();
             editor.commands.setTextSelection(h.pos + 1);
             const domNode = editor.view.domAtPos(h.pos + 1);
-            if (domNode.node instanceof HTMLElement) {
-              domNode.node.scrollIntoView({
-                behavior: "smooth",
-                block: "center",
-              });
-            } else if (domNode.node.parentElement) {
-              domNode.node.parentElement.scrollIntoView({
-                behavior: "smooth",
-                block: "center",
-              });
-            }
+            const target =
+              domNode.node instanceof HTMLElement
+                ? domNode.node
+                : domNode.node.parentElement;
+            if (target) scrollRevealedIntoView(target);
           }}
           style={{
             paddingLeft: `calc(${h.level - 1} * var(--space-3) + var(--space-2))`,

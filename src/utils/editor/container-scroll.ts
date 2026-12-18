@@ -17,7 +17,10 @@
 
 import type { EditorView } from "@tiptap/pm/view";
 
-import { revealBlockInActiveEditor } from "../../extensions/plugins/viewport-virtualize";
+import {
+  revealBlockInActiveEditor,
+  settleSizesInActiveEditor,
+} from "../../extensions/plugins/viewport-virtualize";
 import { getEditorZoom } from "../zoom-coords";
 
 /** 한 번의 계산에 필요한 전부 — 전부 컨테이너의 **콘텐츠** 공간 픽셀이다. */
@@ -90,6 +93,10 @@ export function scrollContainerToPos(
 ): void {
   const container = view.dom.closest<HTMLElement>("[data-editor-scroll]");
   if (!container) return;
+  // 아래에서 재는 레이아웃에는 아직 보고되지 않은 크기 변화(이 프레임에 로드된 그림)가
+  // 이미 들어 있다. 가상화가 뒤늦게 온 그 보고로 스크롤을 한 번 더 옮기지 않도록 먼저
+  // 정산시킨다 — 되살리기를 타지 않는, 잴 수 있는 목적지도 이 길을 지나기 때문에 여기서 한다.
+  settleSizesInActiveEditor();
   const coords = measureOrReveal(view, pos);
   if (!coords) return;
   const rect = container.getBoundingClientRect();

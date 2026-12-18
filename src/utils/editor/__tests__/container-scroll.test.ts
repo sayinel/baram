@@ -18,6 +18,7 @@ import {
 
 vi.mock("../../../extensions/plugins/viewport-virtualize", () => ({
   revealBlockInActiveEditor: vi.fn(),
+  settleSizesInActiveEditor: vi.fn(),
 }));
 
 afterEach(() => {

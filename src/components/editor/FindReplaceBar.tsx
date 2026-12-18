@@ -33,7 +33,10 @@ import {
   dispatchToggleWholeWord,
   findReplacePluginKey,
 } from "../../extensions/plugins/find-replace";
-import { revealBlockInActiveEditor } from "../../extensions/plugins/viewport-virtualize";
+import {
+  revealBlockInActiveEditor,
+  scrollRevealedIntoView,
+} from "../../extensions/plugins/viewport-virtualize";
 import { useTranslation } from "../../i18n/useTranslation";
 
 interface FindReplaceBarProps {
@@ -140,7 +143,7 @@ export function FindReplaceBar({
             domInfo.node instanceof HTMLElement
               ? domInfo.node
               : domInfo.node.parentElement;
-          el?.scrollIntoView({ block: "center", behavior: "smooth" });
+          if (el) scrollRevealedIntoView(el);
         } catch {
           // ignore
         }
