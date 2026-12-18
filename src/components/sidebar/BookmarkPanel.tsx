@@ -7,7 +7,10 @@ import { Bookmark, FileText, Hash, X } from "lucide-react";
 import { useShallow } from "zustand/shallow";
 
 import { useEditorContext } from "../../contexts/editor-context";
-import { revealElementInActiveEditor } from "../../extensions/plugins/viewport-virtualize";
+import {
+  revealElementInActiveEditor,
+  scrollRevealedIntoView,
+} from "../../extensions/plugins/viewport-virtualize";
 import { useTranslation } from "../../i18n/useTranslation";
 import { readFile } from "../../ipc/invoke";
 import { useEditorStore } from "../../stores/editor/editor";
@@ -232,7 +235,7 @@ function scrollToHeading(bookmark: BookmarkItem, editorElement?: HTMLElement) {
       // §perf-large-file C4: reveal the heading if windowing hid it (display:none
       // has no geometry, so scrollIntoView would be a no-op otherwise).
       revealElementInActiveEditor(heading as HTMLElement);
-      heading.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollRevealedIntoView(heading);
       return;
     }
   }

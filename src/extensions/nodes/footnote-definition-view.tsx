@@ -9,6 +9,10 @@ import { CornerLeftUp } from "lucide-react";
 
 import { Tooltip } from "../../components/Tooltip";
 import { useTranslation } from "../../i18n/useTranslation";
+import {
+  revealElementInActiveEditor,
+  scrollRevealedIntoView,
+} from "../plugins/viewport-virtualize";
 
 export function FootnoteDefinitionView({ node, editor }: NodeViewProps) {
   const { t } = useTranslation();
@@ -33,7 +37,8 @@ export function FootnoteDefinitionView({ node, editor }: NodeViewProps) {
       if (refPos >= 0) {
         const dom = editor.view.nodeDOM(refPos);
         if (dom instanceof HTMLElement) {
-          dom.scrollIntoView({ behavior: "smooth", block: "center" });
+          revealElementInActiveEditor(dom);
+          scrollRevealedIntoView(dom);
         }
       }
     },

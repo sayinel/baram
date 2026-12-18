@@ -8,6 +8,10 @@ import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewWrapper } from "@tiptap/react";
 
 import { useTranslation } from "../../i18n/useTranslation";
+import {
+  revealElementInActiveEditor,
+  scrollRevealedIntoView,
+} from "../plugins/viewport-virtualize";
 
 // §perf-large-file: Shared cache — one doc walk per doc change, all instances read from it.
 // §perf-large-file C3.4: keyed by editor instance via WeakMap so two concurrent editor
@@ -64,7 +68,8 @@ export function FootnoteRefView({ node, editor, selected }: NodeViewProps) {
       if (defPos >= 0) {
         const dom = editor.view.nodeDOM(defPos);
         if (dom instanceof HTMLElement) {
-          dom.scrollIntoView({ behavior: "smooth", block: "center" });
+          revealElementInActiveEditor(dom);
+          scrollRevealedIntoView(dom);
         }
       }
     },
