@@ -26,7 +26,10 @@ import { useSettingsStore } from "../../../stores/settings/store";
 import { useUIStore } from "../../../stores/ui/ui";
 import { logger } from "../../../utils/logger";
 import { lastPathSegment } from "../../../utils/path-utils";
-import { syncCleanSurfacesAfterReferrerRewrite } from "../../../utils/tasks/sync-open-surfaces";
+import {
+  followDiskIfChanged,
+  syncCleanSurfacesAfterReferrerRewrite,
+} from "../../../utils/tasks/sync-open-surfaces";
 
 interface UseFileTreeRenameReturn {
   handleCancelRename: () => void;
@@ -182,6 +185,12 @@ export function useFileTreeRename(
                 /* ignore */
               }
             }
+          }
+          // #838 The files the rename left — the renamed note among them, under its new path,
+          // when its own rewrite was refused: one may have changed meanwhile, and the tab now on
+          // the new path may never hear that change. Each follows the disk where it differs.
+          for (const path of result.skippedFiles) {
+            await followDiskIfChanged(path);
           }
           useLinkStore.getState().invalidate();
         } catch (err) {

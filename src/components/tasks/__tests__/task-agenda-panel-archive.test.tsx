@@ -46,6 +46,7 @@ const INBOX = "/home/tasks/inbox.md";
 
 const EMPTY: ArchiveOutcome = {
   archived: 0,
+  duplicated: 0,
   failed: 0,
   paths: [],
   skipped: 0,
@@ -288,6 +289,54 @@ describe("TaskAgendaPanel — 완료 항목 정리 (§312)", () => {
     expect(refresh).not.toHaveBeenCalled();
     // 활성 탭이 아니므로 낡음 표시로 처리된다 — 돌아왔을 때 캐시가 아니라 새 내용을 읽는다.
     expect(useEditorStore.getState().staleContentTabs).toContain("t1");
+  });
+
+  it("#838 실행 도중 저장 안 된 편집이 생긴 탭은 디스크 글로 덮지 않는다", async () => {
+    // 시작 관문은 실행 전의 상태만 본다. 그 사이 그 탭에 쓰기 시작했으면 반영 순간 다시 물어야
+    // 한다 — 공용 동기화는 캐시와 활성 에디터를 dirty 여부와 무관하게 바꾼다. 이 검사를 빼면
+    // 캐시가 디스크 글이 된다.
+    vi.mocked(showConfirm).mockResolvedValue(true);
+    vi.mocked(readFile).mockResolvedValue("- [ ] 디스크 글\n");
+    vi.mocked(archiveTaskLines).mockImplementation(async () => {
+      useEditorStore.setState((s) => ({
+        tabs: s.tabs.map((tab) => ({ ...tab, isDirty: true })),
+      }));
+      useFileStore.getState().setFileContent(INBOX, "- [ ] 쓰던 글\n");
+      return { ...EMPTY, archived: 1, paths: [INBOX] };
+    });
+    seed([old_()]);
+    openTab({ filePath: INBOX, id: "t1", isDirty: false });
+    // `beforeEach` 가 비우지 않는다 — 앞 시험이 같은 id 를 낡음으로 적어 두었다.
+    useEditorStore.setState({ staleContentTabs: [] });
+    render(<TaskAgendaPanel />);
+
+    await userEvent.click(screen.getByLabelText("Archive completed tasks"));
+
+    await waitFor(() => expect(showAlert).toHaveBeenCalled());
+    expect(readFile).toHaveBeenCalledWith(INBOX);
+    expect(useFileStore.getState().openFiles.get(INBOX)).toBe(
+      "- [ ] 쓰던 글\n",
+    );
+    expect(useEditorStore.getState().staleContentTabs).not.toContain("t1");
+  });
+
+  it("#838 두 파일에 남은 줄을 실패와 따로 말한다", async () => {
+    vi.mocked(showConfirm).mockResolvedValue(true);
+    vi.mocked(archiveTaskLines).mockResolvedValue({
+      ...EMPTY,
+      archived: 1,
+      duplicated: 2,
+    });
+    seed([old_()]);
+    render(<TaskAgendaPanel />);
+
+    await userEvent.click(screen.getByLabelText("Archive completed tasks"));
+
+    await waitFor(() => expect(showAlert).toHaveBeenCalled());
+    const message = vi.mocked(showAlert).mock.calls[0]?.[0] ?? "";
+    expect(message).toContain("Archived 1");
+    expect(message).toContain("2 task(s) were copied to the archive");
+    expect(message).not.toContain("Couldn't archive");
   });
 
   it("커맨드가 거절하면 아무것도 옮기지 않았다고 말한다", async () => {

@@ -1,7 +1,10 @@
-// §305 낙관적 잠금 쓰기 — expected_raw가 일치할 때만 그 줄을 고친다.
+// §305 낙관적 잠금 쓰기 — expected_raw가 일치할 때만 그 줄을 고친다. #838 그리고 쓰기 직전에
+// 파일 전체가 읽은 그대로일 때만 쓴다(`fs::write_file_if_unchanged`): 그 사이 다른 줄이 바뀌어도
+// `Stale` 이다 — 줄 비교만으로는 다른 줄에 착지한 저장을 덮는다.
+use crate::fs::Expected;
 use crate::task::fields::{insert_field, set_timer, FIELD_EMOJI};
 use crate::task::parse::is_valid_date;
-use crate::task::{normalize_line, TaskError, TaskState};
+use crate::task::{normalize_line, write_error, TaskError, TaskState};
 
 /// 줄바꿈 스타일과 마지막 개행 유무를 보존하며 한 줄만 바꾼다.
 pub(super) async fn replace_line<F>(
@@ -41,10 +44,11 @@ where
         out.push_str(newline);
     }
     // §3.6 원자적 쓰기(tmp → rename) — 직접 tokio::fs::write를 쓰면 중간에 죽었을 때
-    // 낙관적 잠금이 막으려던 것과 같은 부류의 손상(반쯤 쓰인 파일)을 자초한다.
-    crate::fs::write_file(path, &out)
+    // 낙관적 잠금이 막으려던 것과 같은 부류의 손상(반쯤 쓰인 파일)을 자초한다. #838 기대값은 읽은
+    // `content` 그대로다 — 줄로 나눴다 붙인 글을 넘기면 늘 바뀐 것으로 읽힌다.
+    crate::fs::write_file_if_unchanged(path, Expected::Content(&content), &out)
         .await
-        .map_err(|e| TaskError::Custom(e.to_string()))?;
+        .map_err(write_error)?;
     Ok(updated)
 }
 
@@ -263,10 +267,10 @@ pub async fn delete_line(path: &str, line: u32, expected_raw: &str) -> Result<()
     let out = splice_out(&parts, &[idx]);
 
     // §3.6 원자적 쓰기(tmp → rename) — `replace_line`과 같은 이유이고, 삭제에서는 더
-    // 무겁다: 반쯤 쓰인 파일로 죽으면 되돌릴 원본이 남지 않는다.
-    crate::fs::write_file(path, &out)
+    // 무겁다: 반쯤 쓰인 파일로 죽으면 되돌릴 원본이 남지 않는다. #838 재확인도 같다.
+    crate::fs::write_file_if_unchanged(path, Expected::Content(&content), &out)
         .await
-        .map_err(|e| TaskError::Custom(e.to_string()))?;
+        .map_err(write_error)?;
     Ok(())
 }
 
@@ -421,6 +425,50 @@ mod tests {
         assert!(matches!(err, TaskError::Stale));
         // 가장 중요한 단언: 파일이 그대로다
         assert_eq!(tokio::fs::read_to_string(&p).await.unwrap(), original);
+    }
+
+    /// #838 Another line changed between the read and the write: the line still matches, so only
+    /// the recheck sees it. Fails if `replace_line` writes with plain `write_file` (the disk
+    /// becomes the toggled old text and the other edit is gone).
+    #[tokio::test]
+    async fn leaves_a_note_another_line_of_which_changed_since_the_read() {
+        let d = TempDir::new().unwrap();
+        let p = f(
+            &d,
+            "- [ ] 할 일
+둘
+",
+        )
+        .await;
+        let at = std::path::PathBuf::from(&p);
+        crate::fs::seam::at(&at, crate::fs::seam::Stage::BeforeRecheck, {
+            let at = at.clone();
+            move || {
+                std::fs::write(
+                    &at,
+                    "- [ ] 할 일
+고친 둘
+",
+                )
+                .unwrap()
+            }
+        });
+        let err = set_task_state(
+            &p,
+            0,
+            "- [ ] 할 일",
+            sw(TaskState::Done, true, "2026-08-23", None),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, TaskError::Stale), "{err:?}");
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "- [ ] 할 일
+고친 둘
+"
+        );
+        assert_eq!(crate::fs::seam::pending(&at), 0);
     }
 
     #[tokio::test]
@@ -984,6 +1032,44 @@ mod tests {
     // 그래서 두 경로의 바이트 동등성은 preview 커맨드로 확인할 수 없고, **같은 입력에 같은
     // 기대값**을 양쪽에 적어 두는 것으로만 성립한다. 한쪽을 고치면 다른 쪽도 고칠 것:
     // `src/utils/tasks/__tests__/line-splice.test.ts`의 "§312 removeLine" describe가 짝이다.
+
+    /// #838 Same as the toggle: fails if `delete_line` writes with plain `write_file`.
+    #[tokio::test]
+    async fn a_delete_leaves_a_note_changed_since_the_read() {
+        let d = TempDir::new().unwrap();
+        let p = f(
+            &d,
+            "a
+- [ ] 지울 것
+b
+",
+        )
+        .await;
+        let at = std::path::PathBuf::from(&p);
+        crate::fs::seam::at(&at, crate::fs::seam::Stage::BeforeRecheck, {
+            let at = at.clone();
+            move || {
+                std::fs::write(
+                    &at,
+                    "a
+- [ ] 지울 것
+b 고침
+",
+                )
+                .unwrap()
+            }
+        });
+        let err = delete_line(&p, 1, "- [ ] 지울 것").await.unwrap_err();
+        assert!(matches!(err, TaskError::Stale), "{err:?}");
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "a
+- [ ] 지울 것
+b 고침
+"
+        );
+        assert_eq!(crate::fs::seam::pending(&at), 0);
+    }
 
     #[tokio::test]
     async fn deletes_a_line_and_keeps_crlf() {

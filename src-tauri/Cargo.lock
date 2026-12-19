@@ -314,6 +314,7 @@ dependencies = [
  "icu_normalizer",
  "image",
  "keyring",
+ "libc",
  "log",
  "minisign-verify",
  "notify",
@@ -344,6 +345,7 @@ dependencies = [
  "trash",
  "ttf-parser",
  "uuid",
+ "windows-sys 0.61.2",
  "zip",
  "zune-jpeg",
 ]

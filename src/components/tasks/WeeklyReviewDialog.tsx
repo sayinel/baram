@@ -259,7 +259,6 @@ function WeeklyReview({ onClose }: { onClose: () => void }) {
   const home = useTasksHomeTasks(true);
   const archive = useArchiveDone({
     afterDays: tasksArchiveAfterDays,
-    editor,
     // ‼️ 여기서는 스캔 범위와 무관하게 켠다. 기본 범위("전체")에서 아젠다의 배수구가
     // 보이지 않는다는 §312.1의 대가를 갚는 자리가 이 화면이다.
     enabled: true,

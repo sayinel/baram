@@ -157,6 +157,7 @@ app_handle.emit("file:changed", FileChangedPayload {
 2. 전체 내용을 임시 파일에 쓰기
 3. `fs::rename()`으로 원본 파일을 교체 (OS 수준 원자적 보장)
 4. 실패 시 임시 파일 삭제
+5. #838 노트를 읽어 고친 글을 쓰는 Rust writer 는 `fs::write_file` 대신 `fs::write_file_if_unchanged` 로 쓴다 — 읽은 뒤 대상이 바뀌었으면 쓰지 않고 `FsError::ChangedSinceRead` 를 돌려준다(계약과 한계는 `fs/recheck.rs` 모듈 doc). 재확인 없는 `write_file(` 호출은 webview 저장과 plugin broker 둘뿐이고, 그 목록은 `fs/recheck.rs` 의 `only_writers_with_no_read_write_without_the_recheck` 가 고정한다
 
 ## vault 경계 인가 규칙 (§329–§336)
 

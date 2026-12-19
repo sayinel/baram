@@ -109,7 +109,9 @@ impl<'a> LinkPasses<'a> {
 /// `updated`, so an open tab follows the disk. It joins `skipped` on the same
 /// terms as a referrer: a reference left behind, a write refused or failed,
 /// or nothing to change although the index named it for more
-/// (`named_for_more`). Returns the content the file holds now, for the index.
+/// (`named_for_more`). Returns the content the file holds now, for the index:
+/// when the write was refused because the note changed since it was read
+/// (#838), what it holds then, read again.
 pub(super) async fn rewrite_renamed_note(
     new_path: &str,
     content: String,
@@ -135,10 +137,27 @@ pub(super) async fn rewrite_renamed_note(
         log::warn!("rename: {new_path} no longer resolves inside the file's contexts, its references are left as they are");
         (content, true)
     } else {
-        match crate::fs::write_file(new_path, &own_rewritten).await {
+        match crate::fs::write_file_if_unchanged(
+            new_path,
+            crate::fs::Expected::Content(&content),
+            &own_rewritten,
+        )
+        .await
+        {
             Ok(()) => {
                 rewritten.updated.push(new_path.to_owned());
                 (own_rewritten, left_behind)
+            }
+            Err(crate::fs::FsError::ChangedSinceRead(_)) => {
+                log::warn!("rename: {new_path} changed since it was read, its references are left as they are");
+                // As a refused referrer is read (`fs::read_note_now`). Anything but a regular file
+                // keeps the text read before: the file is filed under what its new path resolves
+                // to afterwards, if anything (`file.rs`).
+                let now = match crate::fs::read_note_now(new_path).await {
+                    Ok(Some(now)) => now,
+                    _ => content,
+                };
+                (now, true)
             }
             Err(e) => {
                 log::warn!("rename: {new_path} could not be rewritten: {e}");

@@ -1,7 +1,9 @@
 // §56m Tag Sidebar Panel — tree view of vault-wide tags with counts
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import type { Translate } from "../../i18n/useTranslation";
 import type { TagEntry } from "../../ipc/invoke";
+import type { RenameTagResult } from "../../ipc/types";
 
 import {
   ChevronDown,
@@ -20,6 +22,7 @@ import { useSettingsStore } from "../../stores/settings/store";
 import { useUIStore } from "../../stores/ui/ui";
 import { logger } from "../../utils/logger";
 import { isBodyTagName, tagName } from "../../utils/tags/tag-name";
+import { reloadRewrittenFile } from "../../utils/tasks/sync-open-surfaces";
 
 const TAG_COLOR_PRESETS = [
   "#ef4444", // red
@@ -182,20 +185,23 @@ export function TagPanel() {
         if (!rootPath) return;
         try {
           const result = await renameTag(rootPath, tag, newTag);
-          showNotification(
-            `Renamed #${tag} → #${newTag} in ${result.filesModified} file${result.filesModified !== 1 ? "s" : ""} (${result.occurrencesReplaced} occurrence${result.occurrencesReplaced !== 1 ? "s" : ""})`,
-          );
+          showNotification(renameReport(result, tag, newTag, t));
           await fetchTags();
-          // §3.6 Open tabs are left to the watcher. Each note the rename rewrote is the app's own
-          // write (`crate::fs::write_file` records it, #1031), and the watcher's report of it goes
-          // through `judgeChange` (use-file-watcher.ts): a tab with nothing unsaved follows the
-          // disk, and one with unsaved edits keeps them while the conflict modal asks. The panel
-          // cannot do this itself — the answer counts the notes it rewrote but does not name them.
-          // Until that report is judged nothing holds such a tab's saves back, so a save that runs
-          // first, or with no report at all, writes the tab's text over the rename, and nothing asks.
+          // #838 The notes the rename rewrote, and only those, now that the answer names them
+          // (`updatedFiles`). A tab with nothing unsaved takes the text (`reloadRewrittenFile`,
+          // into the editor that holds the tab when the text arrives: the user may have switched
+          // tabs meanwhile). A tab with unsaved edits is left as it is, and the watcher's report of
+          // the write asks about it in the conflict modal (§3.6, `judgeChange` in
+          // use-file-watcher.ts). Until that report is judged nothing holds such a tab's saves
+          // back, so a save that runs first writes the tab's text over the rename, and nothing asks.
+          for (const path of result.updatedFiles) {
+            await reloadRewrittenFile(path);
+          }
         } catch (err) {
           logger.error("[TagPanel] rename_tag failed:", err);
-          showNotification(`Failed to rename tag: ${err}`);
+          showNotification(
+            t("tagPanel.rename.failed", { message: String(err) }),
+          );
         } finally {
           setRenaming(null);
         }
@@ -203,7 +209,7 @@ export function TagPanel() {
         setRenaming(null);
       }
     },
-    [renameValue, rootPath, fetchTags, showNotification],
+    [renameValue, rootPath, fetchTags, showNotification, t],
   );
 
   const handleRenameBlur = useCallback(() => {
@@ -443,6 +449,47 @@ function getTotalCount(node: TagTreeNode): number {
     total += getTotalCount(child);
   }
   return total;
+}
+
+/**
+ * #838 What the rename did, in the panel's notice. The files it left or could not read are named
+ * in the log: the notice has room for counts only.
+ */
+function renameReport(
+  r: RenameTagResult,
+  old: string,
+  next: string,
+  t: Translate,
+): string {
+  const lines = [
+    t("tagPanel.rename.done", {
+      count: String(r.occurrencesReplaced),
+      files: String(r.filesModified),
+      new: next,
+      old,
+    }),
+  ];
+  if (r.skippedFiles.length > 0) {
+    logger.warn(
+      "[TagPanel] rename left these files as they were:",
+      r.skippedFiles,
+    );
+    lines.push(
+      t("tagPanel.rename.skipped", {
+        count: String(r.skippedFiles.length),
+      }),
+    );
+  }
+  if (r.uncheckedFiles.length > 0) {
+    logger.warn("[TagPanel] rename could not read:", r.uncheckedFiles);
+    lines.push(
+      t("tagPanel.rename.unchecked", {
+        count: String(r.uncheckedFiles.length),
+        old,
+      }),
+    );
+  }
+  return lines.join(" ");
 }
 
 function sortNodes(nodes: Map<string, TagTreeNode>): TagTreeNode[] {
