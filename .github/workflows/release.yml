@@ -229,7 +229,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Loaded $(wc -c < "$NOTES") bytes of notes."
 
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # action-v1.0.1
         # Bounded below the job so the diagnostic step below still gets to run.
         # A job-level kill skips every remaining step, which is exactly how the
         # first attempt produced no information about why it stopped.
