@@ -154,7 +154,7 @@
     "lint-staged": "^17.7.0",
     "prettier": "^3.10.3",
     "prettier-plugin-tailwindcss": "^0.8.1",
-    "style-dictionary": "^5.5.0",
+    "style-dictionary": "^5.8.1",
     "stylelint": "^17.16.0",
     "stylelint-config-recess-order": "^7.10.2",
     "stylelint-config-standard": "^40.0.0",
