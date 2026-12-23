@@ -130,6 +130,9 @@ pub(crate) fn redact_fs_error(error: &crate::fs::FsError, caller_path: &str) -> 
         // so a future op that does reach it hands back the sentinel the host's
         // `createFile` (§4.3) parses, with the caller's own path.
         FsError::AlreadyExists(_) => format!("ALREADY_EXISTS:{caller_path}"),
+        // #838 Only `write_file_if_unchanged` makes it, and the broker writes with plain
+        // `write_file`, so the sandbox cannot reach this arm today. Same swap as above.
+        FsError::ChangedSinceRead(_) => format!("CHANGED:{caller_path}"),
         FsError::NotFound(_) => format!("file \"{caller_path}\" was not found"),
         // §387 The walk's own variant names the directory it failed on — an absolute
         // path. Swapped for the caller's, like the two sentinels above; the io::Error

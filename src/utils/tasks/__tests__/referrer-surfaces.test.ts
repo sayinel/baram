@@ -75,6 +75,19 @@ describe("syncCleanSurfacesAfterReferrerRewrite", () => {
     expect(patchEditorContent).toHaveBeenCalledWith(pooledView, "new");
   });
 
+  // #838 What fails this: patching a pooled editor whatever its load — the blocks still to come
+  // are appended after the new text.
+  it("flags a keep-alive tab whose editor is still being filled", () => {
+    tabs({ id: "t9" });
+    const access = useEditorStore.getState().documentSurfaceAccess;
+    useEditorStore.setState({
+      documentSurfaceAccess: { ...access, isKeepaliveComplete: () => false },
+    } as never);
+    syncCleanSurfacesAfterReferrerRewrite(PATH, "new");
+    expect(patchEditorContent).not.toHaveBeenCalled();
+    expect(markContentStale).toHaveBeenCalledWith("t9");
+  });
+
   it("flags a clean background tab to reload instead of touching the shared view", () => {
     tabs({ id: "t2" });
     syncCleanSurfacesAfterReferrerRewrite(PATH, "new");

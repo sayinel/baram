@@ -5,8 +5,12 @@
 // 지우기" 두 번의 쓰기라 중간에 죽으면 상태가 갈리므로, 순서 자체가 설계다:
 //
 //   1. 원본을 읽고 **모든** 잠금을 먼저 검증한다 — 어긋난 항목은 아무 파일도 건드리지 않고 빠진다.
-//   2. 대상 파일에 **붙인다**(대상마다 한 번의 쓰기).
-//   3. **붙는 데 성공한 줄만** 원본에서 지운다(원본마다 한 번의 쓰기).
+//      #838 붙이기 직전에 원본 전체가 읽은 그대로인지 다시 본다 — 바뀌었으면 하나도 옮기지
+//      않는다. 3 의 쓰기가 같은 확인을 하므로, 이미 바뀐 원본에 붙이면 줄이 두 곳에 남는다.
+//   2. 대상 파일에 **붙인다**(대상마다 한 번의 쓰기). 대상이 그 사이 바뀌었으면 붙이지 않고
+//      그 줄은 원본에 남는다(`stale`).
+//   3. **붙는 데 성공한 줄만** 원본에서 지운다(원본마다 한 번의 쓰기). #838 원본이 1 의 확인
+//      뒤에 바뀌었으면 쓰지 않는다 — 그 줄은 두 곳에 있고 `duplicated` 로 센다.
 //
 // 순서를 뒤집으면(지우기 먼저) 중간 실패의 최악이 **소실**이다. 이 순서에서 최악은
 // **중복**이고, 중복은 눈에 보이고 사용자가 지울 수 있다. 태스크 줄 삭제는 되돌릴 통로가
@@ -22,6 +26,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::fs::{Expected, FsError};
 use crate::task::parse::{is_valid_date, parse_task_line};
 use crate::task::write::{matches_expected, splice_out, split_keeping_eol, strip_eol};
 use crate::task::{append_lines, TaskError, TaskState};
@@ -58,7 +63,11 @@ pub struct ArchiveOutcome {
     pub stale: u32,
     /// I/O 실패로 옮기지 못한 줄.
     pub failed: u32,
-    /// 바이트가 바뀐 파일 전부(원본 + 대상) — 호출자가 이만큼만 다시 읽는다.
+    /// #838 아카이브에 붙였지만 원본에서 지우지 못한 줄 — 원본이 붙이는 사이 바뀌었거나 다시
+    /// 쓰지 못해, 이제 두 파일에 있다. 잃은 줄은 없고 사용자가 원본에서 지울 수 있다.
+    pub duplicated: u32,
+    /// 다시 읽을 파일 전부 — 이번에 쓴 원본 · 대상과, 쓰려다 그 사이 바뀐 것을 본 원본 · 대상.
+    /// 호출자가 이만큼만 다시 읽는다.
     pub paths: Vec<String>,
 }
 
@@ -272,6 +281,40 @@ async fn drain_one_file(
         let dest = spelled.archive_file(&dest_key, &month);
         movers.entry(dest).or_default().push((idx, raw));
     }
+    // #838 글자가 달라도 같은 파일일 수 있다 — 대소문자를 접는 볼륨의 `Archive/` 와
+    // `archive/`. 그것도 제자리다: 자기 파일에 붙이면 3 의 재확인이 그 붙이기를 바뀐 것으로
+    // 읽어, 실행할 때마다 줄이 하나씩 늘어난다. 대상마다 한 번 본다(줄마다가 아니라).
+    movers.retain(|dest, lines| {
+        let own = crate::fs::same_object(Path::new(dest), Path::new(source));
+        if own {
+            outcome.skipped += lines.len() as u32;
+        }
+        !own
+    });
+    if movers.is_empty() {
+        return;
+    }
+
+    // ── 1b. #838 붙이기 전 재확인 ────────────────────────────────────────────
+    let moving = movers.values().map(Vec::len).sum::<usize>() as u32;
+    match crate::fs::still_unchanged(source, Expected::Content(&content)).await {
+        Ok(true) => {}
+        Ok(false) => {
+            log::info!(
+                "[task] archive: {} changed since it was read; moving none of its {} line(s)",
+                source,
+                moving
+            );
+            outcome.stale += moving;
+            outcome.paths.push(source.to_string());
+            return;
+        }
+        Err(e) => {
+            log::error!("[task] archive: cannot read {} again: {}", source, e);
+            outcome.failed += moving;
+            return;
+        }
+    }
 
     // ── 2. 붙이기 ──────────────────────────────────────────────────────────
     let mut drop: Vec<usize> = Vec::new();
@@ -281,6 +324,12 @@ async fn drain_one_file(
             Ok(()) => {
                 outcome.paths.push(dest.clone());
                 drop.extend(lines.iter().map(|(idx, _)| *idx));
+            }
+            // #838 대상이 그 사이 바뀌었다 — 경합이지 사고가 아니다. 줄은 원본에 그대로 있다.
+            Err(TaskError::Stale) => {
+                log::info!("[task] archive: {} changed since it was read", dest);
+                outcome.stale += lines.len() as u32;
+                outcome.paths.push(dest.clone());
             }
             Err(e) => {
                 // 붙이지 못한 줄은 지우지 않는다 — 이 한 줄이 "붙이기 먼저"가 지키는
@@ -296,21 +345,29 @@ async fn drain_one_file(
 
     // ── 3. 지우기 ──────────────────────────────────────────────────────────
     let out = splice_out(&parts, &drop);
-    match crate::fs::write_file(source, &out).await {
+    match crate::fs::write_file_if_unchanged(source, Expected::Content(&content), &out).await {
         Ok(()) => {
             outcome.archived += drop.len() as u32;
             outcome.paths.push(source.to_string());
         }
         Err(e) => {
             // 여기가 이 설계가 받아들인 최악이다: 붙었는데 못 지웠으니 그 줄은 **두 곳에**
-            // 있다. 소실이 아니므로 사용자가 지울 수 있지만 조용히 넘기면 안 된다.
+            // 있다. 소실이 아니므로 사용자가 지울 수 있지만 조용히 넘기면 안 된다 — 따로 세어
+            // 패널이 그렇게 말한다. 원본은 다시 읽힌다(바뀌었으면 바뀐 글로).
+            let why = if matches!(e, FsError::ChangedSinceRead(_)) {
+                "it changed after the lines were appended"
+            } else {
+                "it could not be rewritten"
+            };
             log::error!(
-                "[task] archive: appended {} line(s) but could not rewrite {} — they now exist in both places: {}",
+                "[task] archive: appended {} line(s) but left {} as it was, since {} — they now exist in both places: {}",
                 drop.len(),
                 source,
+                why,
                 e
             );
-            outcome.failed += drop.len() as u32;
+            outcome.duplicated += drop.len() as u32;
+            outcome.paths.push(source.to_string());
         }
     }
 }
@@ -482,6 +539,113 @@ mod tests {
 
     async fn run(v: &Vault, items: &[ArchiveItem]) -> Result<ArchiveOutcome, TaskError> {
         archive_tasks(&v.root, items, TODAY, 30).await
+    }
+
+    // ── #838 쓰기 직전 재확인 ───────────────────────────────────────────────
+
+    /// The source changed after it was read and before anything was appended. Fails if the
+    /// recheck before the append is skipped: the line lands in the archive and, the source write
+    /// refusing, stays in the source too.
+    #[tokio::test]
+    async fn a_source_changed_before_the_append_moves_nothing() {
+        let v = Vault::new();
+        let raw = "- [x] 세금 신고 ✅2026-07-04";
+        let inbox = v.write("tasks/inbox.md", &format!("{raw}\n"));
+        let at = std::path::PathBuf::from(&inbox);
+        crate::fs::seam::at(&at, crate::fs::seam::Stage::BeforeRecheck, {
+            let at = at.clone();
+            move || std::fs::write(&at, format!("{raw}\n- [ ] 그 사이 더한 것\n")).unwrap()
+        });
+
+        let out = run(&v, &[item(&inbox, 0, raw)]).await.unwrap();
+
+        assert_eq!((out.archived, out.stale, out.duplicated), (0, 1, 0));
+        assert!(!std::path::Path::new(&v.at("tasks/archive/2026-07.md")).exists());
+        assert_eq!(
+            v.read("tasks/inbox.md"),
+            format!("{raw}\n- [ ] 그 사이 더한 것\n")
+        );
+        assert_eq!(out.paths, vec![inbox]);
+        assert_eq!(crate::fs::seam::pending(&at), 0);
+    }
+
+    /// The source changed while the line was being appended: the archive has it and the source
+    /// still does. Fails if the source is rewritten without the recheck (the other edit is lost)
+    /// or if the line is counted as failed rather than as in both files.
+    #[tokio::test]
+    async fn a_source_changed_during_the_append_is_reported_in_both_files() {
+        let v = Vault::new();
+        let raw = "- [x] 세금 신고 ✅2026-07-04";
+        let inbox = v.write("tasks/inbox.md", &format!("{raw}\n"));
+        std::fs::create_dir_all(v.at("tasks/archive")).unwrap();
+        let dest = std::path::PathBuf::from(v.at("tasks/archive/2026-07.md"));
+        crate::fs::seam::at(&dest, crate::fs::seam::Stage::BeforeRecheck, {
+            let inbox = inbox.clone();
+            move || std::fs::write(&inbox, format!("{raw}\n- [ ] 그 사이 더한 것\n")).unwrap()
+        });
+
+        let out = run(&v, &[item(&inbox, 0, raw)]).await.unwrap();
+
+        assert_eq!((out.archived, out.failed, out.duplicated), (0, 0, 1));
+        assert_eq!(v.read("tasks/archive/2026-07.md"), format!("{raw}\n"));
+        assert_eq!(
+            v.read("tasks/inbox.md"),
+            format!("{raw}\n- [ ] 그 사이 더한 것\n")
+        );
+        assert_eq!(out.paths, vec![dest.to_string_lossy().into_owned(), inbox]);
+        assert_eq!(crate::fs::seam::pending(&dest), 0);
+    }
+
+    /// The archive file changed between its read and the append: nothing is appended and the line
+    /// stays in the source. Fails if that refusal is counted as a failure rather than a race.
+    #[tokio::test]
+    async fn an_archive_file_changed_before_the_append_leaves_the_line_in_place() {
+        let v = Vault::new();
+        let raw = "- [x] 세금 신고 ✅2026-07-04";
+        let inbox = v.write("tasks/inbox.md", &format!("{raw}\n"));
+        let dest = v.write(
+            "tasks/archive/2026-07.md",
+            "- [x] 먼저 옮긴 것 ✅2026-07-01\n",
+        );
+        let at = std::path::PathBuf::from(&dest);
+        crate::fs::seam::at(&at, crate::fs::seam::Stage::BeforeRecheck, {
+            let at = at.clone();
+            move || std::fs::write(&at, "다른 곳에서 고친 아카이브\n").unwrap()
+        });
+
+        let out = run(&v, &[item(&inbox, 0, raw)]).await.unwrap();
+
+        assert_eq!((out.archived, out.stale, out.failed), (0, 1, 0));
+        assert_eq!(v.read("tasks/inbox.md"), format!("{raw}\n"));
+        assert_eq!(
+            v.read("tasks/archive/2026-07.md"),
+            "다른 곳에서 고친 아카이브\n"
+        );
+        assert_eq!(out.paths, vec![dest]);
+        assert_eq!(crate::fs::seam::pending(&at), 0);
+    }
+
+    /// `tasks/Archive/2026-07.md` and `tasks/archive/2026-07.md` are one file where the volume
+    /// folds case (macOS's default): the line is already in place. Fails if only the spelling is
+    /// compared — the line is appended to its own file and the source write, seeing that append,
+    /// refuses, so every run adds a copy. Where case is kept they are two files and it moves.
+    #[tokio::test]
+    async fn an_archive_spelled_in_another_case_is_its_own_destination() {
+        let v = Vault::new();
+        let raw = "- [x] 세금 신고 ✅2026-07-04";
+        let source = v.write("tasks/Archive/2026-07.md", &format!("{raw}\n"));
+        let folds_case = std::path::Path::new(&v.at("tasks/archive/2026-07.md")).exists();
+
+        let out = run(&v, &[item(&source, 0, raw)]).await.unwrap();
+
+        if folds_case {
+            assert_eq!((out.archived, out.skipped, out.duplicated), (0, 1, 0));
+            assert_eq!(v.read("tasks/Archive/2026-07.md"), format!("{raw}\n"));
+        } else {
+            assert_eq!(out.archived, 1);
+            assert_eq!(v.read("tasks/archive/2026-07.md"), format!("{raw}\n"));
+            assert_eq!(v.read("tasks/Archive/2026-07.md"), "");
+        }
     }
 
     // ── §312 불가침 규칙 (설계 문서 18.16의 네 테스트) ────────────────────────
