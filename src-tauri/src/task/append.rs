@@ -3,9 +3,11 @@
 // 이 코드베이스에는 append 원시가 없다. `crate::fs::write_file`이 tmp→rename
 // 원자적 전체 쓰기이고, 태스크 줄 수정(`write.rs`의 replace_line)도 "전체 읽기 →
 // 메모리에서 고치기 → 전체 원자적 쓰기"로 한다. 같은 관용구를 따른다 — OS 레벨
-// append를 들이면 그 원자성 보장이 깨진다.
+// append를 들이면 그 원자성 보장이 깨진다. #838 쓰기는 읽은 그대로일 때만 한다
+// (`fs::write_file_if_unchanged`) — 읽을 때 없던 파일은 여전히 없을 때만 만든다.
 
-use crate::task::TaskError;
+use crate::fs::Expected;
+use crate::task::{write_error, TaskError};
 
 /// `path` 끝에 `line` 한 줄을 붙인다. 파일이 없으면 부모 디렉터리까지 만들어
 /// 생성한다. 그 파일의 줄바꿈 스타일과 끝 개행 유무를 보존한다.
@@ -43,7 +45,12 @@ pub async fn append_lines(path: &str, lines: &[&str]) -> Result<(), TaskError> {
         }
     }
 
-    let content = existing.unwrap_or_default();
+    // 읽은 것이 기대값이다 — 그 사이 누가 쓰거나 만들었으면 `Stale` 로 돌아가고 붙이지 않는다.
+    let expected = match existing.as_deref() {
+        Some(read) => Expected::Content(read),
+        None => Expected::Absent,
+    };
+    let content = existing.as_deref().unwrap_or_default();
     // 파일이 이미 CRLF를 쓰면 새 줄도 CRLF로 끝낸다.
     let newline = if content.contains("\r\n") {
         "\r\n"
@@ -53,7 +60,7 @@ pub async fn append_lines(path: &str, lines: &[&str]) -> Result<(), TaskError> {
 
     let added: usize = lines.iter().map(|l| l.len() + 2).sum();
     let mut out = String::with_capacity(content.len() + added);
-    out.push_str(&content);
+    out.push_str(content);
     // 빈 파일에 앞 개행을 넣으면 첫 줄이 빈 줄이 된다. 내용이 있는데 끝 개행이
     // 없을 때만 넣는다.
     if !content.is_empty() && !content.ends_with('\n') {
@@ -64,9 +71,9 @@ pub async fn append_lines(path: &str, lines: &[&str]) -> Result<(), TaskError> {
         out.push_str(newline);
     }
 
-    crate::fs::write_file(path, &out)
+    crate::fs::write_file_if_unchanged(path, expected, &out)
         .await
-        .map_err(|e| TaskError::Custom(e.to_string()))?;
+        .map_err(write_error)?;
 
     Ok(())
 }
@@ -79,6 +86,49 @@ mod tests {
         let mut p = std::env::temp_dir();
         p.push(format!("baram-append-{}-{}.md", name, std::process::id()));
         p.to_string_lossy().to_string()
+    }
+
+    /// #838 The inbox changed between the read and the write. Fails if `append_lines` writes with
+    /// plain `write_file`: the disk would lose "고친 줄".
+    #[tokio::test]
+    async fn leaves_an_inbox_changed_since_the_read() {
+        let d = tempfile::TempDir::new().unwrap();
+        let p = d.path().join("inbox.md");
+        std::fs::write(&p, "- [ ] 하나\n").unwrap();
+        crate::fs::seam::at(&p, crate::fs::seam::Stage::BeforeRecheck, {
+            let p = p.clone();
+            move || std::fs::write(&p, "- [ ] 하나\n고친 줄\n").unwrap()
+        });
+        let err = append_line(p.to_str().unwrap(), "- [ ] 둘")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, TaskError::Stale), "{err:?}");
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "- [ ] 하나\n고친 줄\n"
+        );
+        assert_eq!(crate::fs::seam::pending(&p), 0);
+    }
+
+    /// #838 No inbox when read, one made before the write. Fails if a missing inbox is written
+    /// without `Expected::Absent`: the new file would be replaced.
+    #[tokio::test]
+    async fn leaves_an_inbox_made_since_the_read() {
+        let d = tempfile::TempDir::new().unwrap();
+        let p = d.path().join("inbox.md");
+        crate::fs::seam::at(&p, crate::fs::seam::Stage::BeforeRecheck, {
+            let p = p.clone();
+            move || std::fs::write(&p, "다른 곳에서 만든 수집함\n").unwrap()
+        });
+        let err = append_line(p.to_str().unwrap(), "- [ ] 둘")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, TaskError::Stale), "{err:?}");
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "다른 곳에서 만든 수집함\n"
+        );
+        assert_eq!(crate::fs::seam::pending(&p), 0);
     }
 
     #[tokio::test]

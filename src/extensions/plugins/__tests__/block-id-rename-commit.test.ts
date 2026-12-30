@@ -541,6 +541,36 @@ describe("commitBlockIdEdit — the toast belongs to the IPC rejection only (iss
     expect(showToast).not.toHaveBeenCalled();
   });
 
+  it("#838 brings a referrer the rename left into its clean tab where the disk differs", async () => {
+    // A referrer whose rewrite was refused changed meanwhile. What fails this: following only
+    // `updatedFiles` — the background tab keeps showing "stale".
+    vi.mocked(renameBlockId).mockResolvedValue({
+      moved: [],
+      skippedFiles: ["/vault/other.md"],
+      updatedFiles: [],
+    });
+
+    commitBlockIdEdit(makeView().view, 0, "fresh");
+    await flush();
+
+    expect(setFileContent).toHaveBeenCalledWith("/vault/other.md", "reloaded");
+  });
+
+  it("#838 refreshes the links when the rename only left files", async () => {
+    // The backend indexed a left referrer as it is now. What fails this: refreshing only when
+    // something was rewritten — the backlinks keep the referrer's old links.
+    vi.mocked(renameBlockId).mockResolvedValue({
+      moved: [],
+      skippedFiles: ["/vault/other.md"],
+      updatedFiles: [],
+    });
+
+    commitBlockIdEdit(makeView().view, 0, "fresh");
+    await flush();
+
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
   it("CONTROL: a clean rename refreshes the cache and toasts nothing", async () => {
     vi.mocked(renameBlockId).mockResolvedValue({
       moved: [],

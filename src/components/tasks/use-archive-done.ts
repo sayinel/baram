@@ -15,16 +15,15 @@ import { useCallback, useMemo, useState } from "react";
 
 import type { Translate } from "../../i18n/useTranslation";
 import type { ArchiveOutcome, TaskEntry } from "../../ipc/types";
-import type { Editor } from "@tiptap/react";
 
 import { useTranslation } from "../../i18n/useTranslation";
-import { archiveTaskLines, readFile } from "../../ipc/invoke";
+import { archiveTaskLines } from "../../ipc/invoke";
 import { useEditorStore } from "../../stores/editor/editor";
 import { refreshFileTasks } from "../../stores/tasks/task-store";
 import { showAlert, showConfirm } from "../../utils/confirm-dialog";
 import { logger } from "../../utils/logger";
 import { basename, isUnderRoot, toPosixPath } from "../../utils/path-utils";
-import { syncOpenSurfacesAfterFileRewrite } from "../../utils/tasks/sync-open-surfaces";
+import { reloadRewrittenFile } from "../../utils/tasks/sync-open-surfaces";
 import {
   archiveScope,
   selectArchivable,
@@ -42,13 +41,6 @@ export interface ArchiveDone {
 export interface ArchiveDoneOptions {
   /** 설정 `tasksArchiveAfterDays` */
   afterDays: number;
-  /**
-   * 활성 탭의 라이브 Tiptap Editor(없으면 `null`).
-   *
-   * 아카이브는 **디스크에만** 쓴다 — 이 에디터로 문서를 고치지 않는다. 쓰기가 끝난 뒤
-   * 화면을 디스크에 맞추는 데만 쓴다(`syncOpenSurfacesAfterFileRewrite`).
-   */
-  editor: Editor | null;
   /**
    * 배수구를 켤 수 있는가 — §312.1은 스캔 범위가 "태스크 홈"일 때만 켠다.
    *
@@ -70,7 +62,6 @@ export interface ArchiveDoneOptions {
 
 export function useArchiveDone({
   afterDays,
-  editor,
   enabled,
   exclude,
   now,
@@ -147,16 +138,19 @@ export function useArchiveDone({
       }
 
       // 바이트가 바뀐 파일만 다시 읽는다 — 원본과 대상 양쪽이다. 대상 파일은 이번에
-      // 처음 생겼을 수도 있으므로 인덱스에 새로 들어간다.
+      // 처음 생겼을 수도 있으므로 인덱스에 새로 들어간다. 표면에 반영하는 일은 §313 의 공용
+      // 동기화가 한다(`CONTENT_SYNC_META` — 자동 저장이 이 변경을 사용자 편집으로 오해하지
+      // 않는다). #838 그 반영은 그 순간 저장 안 된 탭을 건드리지 않는다 — 시작 전 관문
+      // (`findBlockingTab`)은 실행 전의 상태라, 도는 사이 시작한 편집은 거기서 지켜진다.
       for (const path of outcome.paths) {
-        await reloadOpenSurfaces(path, editor);
+        await reloadRewrittenFile(path);
         await refreshFileTasks(path, exclude);
       }
       await report(outcome, t);
     } finally {
       setBusy(false);
     }
-  }, [afterDays, busy, candidates, editor, exclude, now, scope, t, tasksHome]);
+  }, [afterDays, busy, candidates, exclude, now, scope, t, tasksHome]);
 
   return { busy, count: candidates.length, run };
 }
@@ -212,30 +206,6 @@ function isoDate(now: Date): string {
 }
 
 /**
- * 디스크가 바뀐 파일을 열어 둔 표면들에 반영한다.
- *
- * 동기화 자체는 §313의 공용 경로(`syncOpenSurfacesAfterFileRewrite`)가 한다 — 그쪽이
- * `CONTENT_SYNC_META`를 달아 보내므로 자동 저장이 이 변경을 사용자 편집으로 오해하지
- * 않는다. 여기서 하는 일은 디스크를 다시 읽어 그 함수에 넘기는 것뿐이다.
- */
-async function reloadOpenSurfaces(
-  path: string,
-  editor: Editor | null,
-): Promise<void> {
-  const open = useEditorStore
-    .getState()
-    .tabs.some((tab) => tab.filePath === path);
-  if (!open) return;
-
-  try {
-    syncOpenSurfacesAfterFileRewrite(path, await readFile(path), editor);
-  } catch (err) {
-    // 다시 읽지 못해도 이동 자체는 끝났다. 워처가 뒤따라 갱신한다.
-    logger.warn("[tasks] archive: could not reload", path, err);
-  }
-}
-
-/**
  * 넷을 한 문장으로 뭉뚱그리지 않는다 — `stale`은 정상 경합이고 `failed`는 사고다
  * (§309 `report`와 같은 이유). 아무 말 없이 끝나면 사용자에게는 버튼이 죽은 것으로
  * 보이므로, 옮긴 것이 없어도 반드시 무언가 말한다.
@@ -250,6 +220,9 @@ async function report(r: ArchiveOutcome, t: Translate): Promise<void> {
   }
   if (r.failed > 0) {
     lines.push(t("tasks.archive.failed", { count: String(r.failed) }));
+  }
+  if (r.duplicated > 0) {
+    lines.push(t("tasks.archive.duplicated", { count: String(r.duplicated) }));
   }
   // `skipped`는 말하지 않는다. 대부분의 조건은 프런트도 같은 표로 걸렀으므로 보통 0이다.
   // 0이 아닌 정당한 경우가 하나 있다: 자식을 거느린 부모는 파일을 봐야 알 수 있어 Rust만

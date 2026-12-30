@@ -146,6 +146,17 @@ ttf-parser = "0.25"
 [target."cfg(not(any(target_os = \"android\", target_os = \"ios\")))".dependencies]
 tauri-plugin-global-shortcut = "2"
 
+# #838 조건 9(`fs/recheck.rs`): 쓰기 직전 재확인이 노트를 `O_NONBLOCK` 으로 연다 — 그 경로에 FIFO 가
+# 끼어들어도 쓰기가 멈추지 않게. 다른 crate 를 거쳐 이미 트리에 있는 버전(0.2.191)이다.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# #838 조건 9: 같은 재확인이 Windows 에서 볼륨 · 파일 ID(`FileIdInfo`)와 쓰기 · 변경 시각
+# (`FileBasicInfo`)을 비교한다. std 의 `MetadataExt::file_index` 는 rustc 1.98 에서 unstable
+# (`windows_by_handle`)이다. 0.61 은 이미 트리에 있다.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]

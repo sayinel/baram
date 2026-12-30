@@ -105,9 +105,8 @@ const ALLOWED: Record<string, Exemption> = {
     spellings: ["entity &lt;", "entity &gt;"],
   },
   "src/components/sidebar/TagPanel.tsx": {
-    reason:
-      "이름 바꾸기 토스트 문장의 → 와, 태그 트리가 태그 앞에 보여 주는 태그 문법 `#`",
-    spellings: ["glyph →", "lone #"],
+    reason: "태그 트리가 태그 앞에 보여 주는 태그 문법 `#`",
+    spellings: ["lone #"],
   },
   "src/components/sidebar/file-icon.tsx": {
     reason: "SVG 파일 아이콘 안에 그리는 라벨 `<>`",
