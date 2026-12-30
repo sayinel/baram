@@ -168,7 +168,7 @@ async fn an_in_flight_build_cannot_resurrect_a_forgotten_registration() {
     {
         use std::future::Future;
         let (old_name, new_name) = (at(&root, &["b.md"]), at(&root, &["c.md"]));
-        let mut rename = Box::pin(rename_file_with_links_inner(
+        let mut rename = std::pin::pin!(rename_file_with_links_inner(
             &state, &ctx, &old_name, &new_name,
         ));
         let mut task = std::task::Context::from_waker(futures::task::noop_waker_ref());
